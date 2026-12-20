@@ -1,0 +1,227 @@
+/* Browser-only desktop stage. The Electron app is transparent over the real desktop. */
+
+.desktop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #050c14;
+  user-select: none;
+}
+
+.desktop__wallpaper {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.desktop__grain {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 34%, transparent 48%, rgba(1, 4, 8, 0.36) 100%),
+    linear-gradient(180deg, rgba(2, 6, 11, 0.22) 0%, transparent 22%, transparent 78%, rgba(2, 5, 9, 0.32) 100%);
+}
+
+.desktop__icons {
+  position: absolute;
+  top: 62px;
+  left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.desk-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 70px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: rgba(244, 241, 234, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.desk-icon__glyph {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  box-shadow:
+    0 8px 18px -8px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.desk-icon__glyph--pc {
+  background: linear-gradient(155deg, rgba(40, 62, 82, 0.9), rgba(16, 28, 42, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: grid;
+  grid-template-columns: repeat(2, 6px);
+  grid-template-rows: repeat(2, 6px);
+  gap: 3px;
+  place-content: center;
+}
+
+.desk-icon__glyph--pc i {
+  border-radius: 2px;
+  background: #a4ecf1;
+  opacity: 0.9;
+}
+
+.desk-icon__glyph--folder {
+  top: 4px;
+  height: 27px;
+  border-radius: 4px 8px 8px 8px;
+  background: linear-gradient(150deg, #8ff0dd, #4bb9bd);
+}
+
+.desk-icon__glyph--folder i {
+  position: absolute;
+  top: -4px;
+  left: 2px;
+  width: 16px;
+  height: 8px;
+  border-radius: 4px 5px 0 0;
+  background: #a8f5e5;
+}
+
+.desk-icon__glyph--doc {
+  background: linear-gradient(155deg, rgba(32, 46, 62, 0.9), rgba(14, 23, 34, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 8px;
+}
+
+.desk-icon__glyph--doc i {
+  display: block;
+  height: 1.6px;
+  border-radius: 2px;
+  background: rgba(226, 237, 246, 0.75);
+}
+
+.desk-icon__glyph--doc i:nth-child(2) {
+  width: 78%;
+}
+
+.desk-icon__glyph--doc i:nth-child(3) {
+  width: 55%;
+}
+
+.desktop__taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 10, 16, 0.6);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+
+.desktop__dock {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.dock-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: rgba(231, 239, 246, 0.86);
+  transition: background 0.2s ease;
+}
+
+.dock-icon--start {
+  background: rgba(199, 255, 107, 0.12);
+}
+
+.dock-icon--start i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--mint);
+}
+
+.dock-icon--start i:nth-child(1) {
+  transform: translate(-4.5px, -4.5px);
+}
+
+.dock-icon--start i:nth-child(2) {
+  transform: translate(4.5px, -4.5px);
+}
+
+.dock-icon--start i:nth-child(3) {
+  transform: translate(-4.5px, 4.5px);
+}
+
+.dock-icon--start i:nth-child(4) {
+  transform: translate(4.5px, 4.5px);
+}
+
+.dock-icon--active {
+  background: rgba(255, 255, 255, 0.095);
+  color: #c8c1ff;
+}
+
+.dock-icon--active::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: var(--aqua);
+  box-shadow: 0 0 8px rgba(114, 239, 214, 0.8);
+}
+
+.desktop__tray {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.desktop__tray strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(244, 241, 234, 0.94);
+}
+
+.desktop__tray span {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(208, 220, 231, 0.68);
+}
