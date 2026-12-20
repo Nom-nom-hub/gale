@@ -351,7 +351,7 @@
   border-radius: 12px;
   color: #ffb5a7;
   background: rgba(255, 158, 138, 0.12);
-  border: 1px solid rgba(255, 138, 0.25);
+  border: 1px solid rgba(255, 158, 138, 0.25);
 }
 
 .preview-error strong {
