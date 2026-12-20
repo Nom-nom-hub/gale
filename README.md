@@ -6,8 +6,6 @@ Gale lives at the top of your desktop. Type or speak, and Gale can see the scree
 
 Gale is an independent product. No AI model is bundled or named: you connect your own local Ollama instance or any compatible endpoint. Stage 1 ships the desktop shell; model connection and real input control come next.
 
-![Gale overview: onboarding, live view, demo task and listening](docs/screenshots/overview.webp)
-
 ## Stage 1: the shell
 
 This stage is the complete feel of Gale without any real control of your machine yet.
@@ -27,9 +25,11 @@ This stage is the complete feel of Gale without any real control of your machine
 
 ### Screens
 
-The overview above shows, in reading order: the welcome step of onboarding, the live view panel, the demo task on its annotation step, and the listening bar. When no panel is open, the window collapses to a single 74 px glass pill.
+Run `npm run build` once, then `npm run shot` to render the main states at 1440 × 1000 into `docs/screenshots/`: onboarding (welcome, screen, voice, ready), live view, the demo task while acting and when complete, listening, idle, and settings. The script also builds a 2×2 overview sheet, `overview.webp`. Generated images are not committed; run the script to refresh them after a design change.
 
-All screenshots are rendered at 1440 × 1000 from the built web preview. In the desktop app the window is transparent, so the glass surfaces sit over your real desktop instead of the illustrated wallpaper.
+The states shown are: the welcome step of onboarding, the live view panel, the demo task on its annotation step, and the listening bar. When no panel is open, the window collapses to a single 74 px glass pill.
+
+In the desktop app the window is transparent, so the glass surfaces sit over your real desktop instead of the illustrated wallpaper.
 
 ## Run it
 
@@ -58,7 +58,7 @@ Other scripts:
 | --- | --- |
 | `npm run typecheck` | Typechecks the renderer and Electron code without emitting files |
 | `npm run icons` | Regenerates `resources/icon.ico` and `resources/icon.png` from one vector. `npm run build` runs this automatically |
-| `npm run shot` | Builds nothing; captures the main states from `dist/` as PNGs and writes the README overview to `docs/screenshots/overview.webp`. Run `npm run build` first, and install Chromium once with `npx playwright install chromium` |
+| `npm run shot` | Builds nothing; captures the main states from `dist/` as PNGs and writes a 2×2 overview sheet to `docs/screenshots/overview.webp`. Run `npm run build` first, and install Chromium once with `npx playwright install chromium` |
 
 ## Using Gale
 
