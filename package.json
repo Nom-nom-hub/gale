@@ -1,0 +1,117 @@
+{
+  "name": "gale",
+  "productName": "Gale",
+  "version": "0.1.0",
+  "description": "Gale is a calm, always-ready glass bar that sees your screen and acts on it with you.",
+  "private": true,
+  "author": {
+    "name": "Teck",
+    "email": "ftwenty903@gmail.com"
+  },
+  "license": "UNLICENSED",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -n renderer,desktop -c cyan,green \"npm:dev:renderer\" \"npm:dev:desktop\"",
+    "dev:renderer": "vite --host 127.0.0.1",
+    "dev:desktop": "wait-on tcp:127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .",
+    "dev:web": "vite --host 0.0.0.0",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
+    "build": "npm run typecheck && vite build && tsc -p tsconfig.electron.json && npm run icons",
+    "start": "npm run build && electron .",
+    "pack": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win nsis --x64",
+    "dist:win:zip": "npm run build && electron-builder --win zip --x64",
+    "dist:mac": "npm run build && electron-builder --mac dmg --arm64 --x64",
+    "icons": "node scripts/make-icon.mjs",
+    "shot": "node scripts/screenshot.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.2.9",
+    "react-dom": "^19.2.9"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
+    "playwright": "^1.66.1",
+    "sharp": "^0.35.6",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.gale.desktop",
+    "productName": "Gale",
+    "copyright": "Copyright © 2026 Teck",
+    "directories": {
+      "output": "release",
+      "buildResources": "resources"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "toolsets": {
+      "wine": "1.0.1"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.ico",
+      "artifactName": "Gale-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "packElevateHelper": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Gale",
+      "uninstallDisplayName": "Gale",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icon.png",
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "artifactName": "Gale-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "resources/icon.png",
+      "category": "Utility",
+      "artifactName": "Gale-${version}-linux-${arch}.${ext}"
+    }
+  }
+}
