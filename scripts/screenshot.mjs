@@ -1,0 +1,228 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { chromium } from 'playwright';
+import sharp from 'sharp';
+
+/**
+ * Renders the built web preview at desktop size and captures the main Gale
+ * states for design review. Run `npm run build` first, then `npm run shot`.
+ *
+ * Full-size PNGs are written to docs/screenshots/ for review and ignored by git.
+ * A compact 2x2 overview is written to docs/screenshots/overview.webp for the README.
+ */
+const HOST = '127.0.0.1';
+const PORT = 4173;
+const BASE = `http://${HOST}:${PORT}/`;
+const outDir = path.join(process.cwd(), 'docs', 'screenshots');
+fs.mkdirSync(outDir, { recursive: true });
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForServer(url, timeoutMs = 20000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      // Keep polling until Vite preview is listening.
+    }
+    await wait(150);
+  }
+  throw new Error(`Preview server did not start at ${url}`);
+}
+
+async function makeOverview() {
+  const cells = [
+    { file: '01-onboarding-welcome.png', label: '01  Onboarding' },
+    { file: '05-live-view.png', label: '02  Live view' },
+    { file: '06-demo-acting.png', label: '03  Demo task in motion' },
+    { file: '08-listening.png', label: '04  Listening' },
+  ];
+  const cellW = 720;
+  const cellH = 500;
+  const caption = 28;
+  const gap = 14;
+  const pad = 14;
+  const width = pad * 2 + cellW * 2 + gap;
+  const height = pad * 2 + (cellH + caption) * 2 + gap;
+
+  const composites = [];
+  const labels = [];
+
+  for (let index = 0; index < cells.length; index += 1) {
+    const cell = cells[index];
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    const x = pad + col * (cellW + gap);
+    const y = pad + row * (cellH + caption + gap);
+    const source = path.join(outDir, cell.file);
+    if (!fs.existsSync(source)) return;
+
+    composites.push({
+      input: await sharp(source).resize(cellW, cellH, { fit: 'cover' }).png().toBuffer(),
+      left: x,
+      top: y,
+    });
+    labels.push(
+      `<rect x="${x}" y="${y + cellH}" width="${cellW}" height="${caption}" fill="#0b121b"/>` +
+        `<text x="${x + 10}" y="${y + cellH + 18}" font-family="Arial, Helvetica, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#9aa9b8">${cell.label.toUpperCase()}</text>`,
+    );
+  }
+
+  const overlay = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${labels.join('')}</svg>`,
+  );
+  composites.push({ input: overlay, left: 0, top: 0 });
+
+  await sharp({
+    create: { width, height, channels: 4, background: '#070d14' },
+  })
+    .composite(composites)
+    .webp({ quality: 84 })
+    .toFile(path.join(outDir, 'overview.webp'));
+  console.log(`overview docs/screenshots/overview.webp · ${width}×${height}`);
+}
+
+const server = spawn(
+  process.execPath,
+  [path.join('node_modules', 'vite', 'bin', 'vite.js'), 'preview', '--host', HOST, '--port', String(PORT), '--strictPort'],
+  { stdio: ['ignore', 'pipe', 'pipe'] },
+);
+
+let serverLog = '';
+server.stdout.on('data', (chunk) => (serverLog += chunk.toString()));
+server.stderr.on('data', (chunk) => (serverLog += chunk.toString()));
+
+const issues = [];
+let browser;
+
+try {
+  await waitForServer(BASE);
+
+  let launchOptions = { headless: true };
+  if (process.env.GALE_CHROMIUM_PATH) {
+    // Optional escape hatch for minimal Linux hosts without desktop libraries.
+    // When the serverless Chromium build is installed, reuse its launch flags.
+    let args = ['--no-sandbox', '--disable-setuid-sandbox'];
+    try {
+      const serverlessChromium = await import('@sparticuz/chromium');
+      args = [...serverlessChromium.default.args, '--no-sandbox'];
+    } catch {
+      // The package is optional. Standard Chromium works with the basic flags.
+    }
+    launchOptions = { headless: true, executablePath: process.env.GALE_CHROMIUM_PATH, args };
+  }
+  browser = await chromium.launch(launchOptions);
+
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    deviceScaleFactor: 1,
+    colorScheme: 'dark',
+  });
+  const page = await context.newPage();
+
+  page.on('pageerror', (error) => issues.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') issues.push(`console: ${message.text()}`);
+  });
+
+  const shot = async (name) => {
+    await wait(450);
+    await page.screenshot({ path: path.join(outDir, name), fullPage: false });
+    const frame = await page.locator('.app-frame').boundingBox();
+    console.log(`shot ${name} · frame ${frame ? `${Math.round(frame.width)}×${Math.round(frame.height)}` : 'missing'}`);
+  };
+
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.evaluate(() => {
+    window.localStorage.clear();
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+  await wait(700);
+
+  // 1. Welcome
+  await shot('01-onboarding-welcome.png');
+
+  // 2. Screen access, allowed, with the preview connected
+  await page.getByRole('button', { name: 'Set up Gale' }).click();
+  await wait(550);
+  await page.getByRole('button', { name: 'Allow screen access' }).click();
+  await page.getByRole('button', { name: 'Continue' }).waitFor({ state: 'visible', timeout: 6000 });
+  await wait(800);
+  await shot('02-onboarding-screen.png');
+
+  // 3. Voice
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await wait(550);
+  await page.getByRole('button', { name: 'Allow microphone' }).click();
+  await page.getByRole('button', { name: 'Continue' }).waitFor({ state: 'visible', timeout: 6000 });
+  await wait(350);
+  await shot('03-onboarding-voice.png');
+
+  // 4. Ready
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await wait(650);
+  await shot('04-onboarding-ready.png');
+
+  // 5. Live view
+  await page.getByRole('button', { name: 'Open Gale', exact: true }).click();
+  await wait(500);
+  await page.getByRole('button', { name: 'Open live view' }).click();
+  await page.getByRole('heading', { name: 'What Gale sees' }).waitFor({ state: 'visible' });
+  await wait(900);
+  await shot('05-live-view.png');
+
+  // 6. Demo while acting, on the annotation step
+  await page.getByRole('button', { name: 'Play the demo task', exact: true }).click();
+  await wait(5000);
+  await shot('06-demo-acting.png');
+
+  // 7. Demo complete
+  await page.getByRole('heading', { name: 'Ready for your review.' }).waitFor({ state: 'visible', timeout: 8000 });
+  await wait(550);
+  await shot('07-demo-complete.png');
+
+  // 8. Listening state with the compact bar
+  await page.getByRole('button', { name: 'Start listening' }).click();
+  await wait(650);
+  await shot('08-listening.png');
+  await page.getByRole('button', { name: 'Stop listening' }).click();
+  await page.locator('.bar__wordmark').click();
+  await wait(650);
+  await shot('09-idle.png');
+
+  // 10. Settings
+  await page.getByRole('button', { name: 'Open Gale settings' }).click();
+  await page.getByRole('heading', { name: 'Settings' }).waitFor({ state: 'visible' });
+  await wait(500);
+  await shot('10-settings.png');
+
+  const sizes = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+    scrollHeight: document.documentElement.scrollHeight,
+    innerHeight: window.innerHeight,
+  }));
+  console.log('layout', JSON.stringify(sizes));
+
+  await makeOverview();
+
+  if (issues.length > 0) {
+    console.error('BROWSER ISSUES:');
+    for (const issue of issues) console.error(' -', issue);
+    process.exitCode = 1;
+  } else {
+    console.log('No console or page errors.');
+  }
+} catch (error) {
+  console.error('Screenshot run failed:', error);
+  if (serverLog.trim()) console.error('Preview server log:\n' + serverLog);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close().catch(() => undefined);
+  server.kill('SIGTERM');
+  setTimeout(() => process.exit(process.exitCode ?? 0), 150);
+}
