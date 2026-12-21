@@ -2,129 +2,163 @@
 
 **A calm, always-ready bar that sees your screen and acts on it with you.**
 
-Gale lives at the top of your desktop. Type or speak, and Gale can see the screen, point at things, draw and annotate, and work across your apps — while you stay in the loop and can cut in at any time.
+Gale lives at the top of your desktop. Type or speak, and Gale can see the screen, point at things, and work across your apps with real mouse and keyboard actions — while you stay in the loop and can stop it at any time.
 
-Gale is an independent product. No AI model is bundled or named: you connect your own local Ollama instance or any compatible endpoint. Stage 1 ships the desktop shell; model connection and real input control come next.
+Gale is an independent product. No AI model is bundled or named: you connect your own local Ollama instance or any cloud endpoint with a standard chat-completions API. Stage 2 adds real screen capture, real Windows input, Gale's own cursor overlay, model setup and the see-act loop.
 
-## Stage 1: the shell
+![Gale overview: onboarding, live view, live task and model settings](docs/screenshots/overview.webp)
 
-This stage is the complete feel of Gale without any real control of your machine yet.
+## Stage 2: real actions and a real brain
 
 | Area | Status |
 | --- | --- |
 | Frameless glass bar, anchored top center and always on top | Built |
 | Windows desktop app (Electron, React, TypeScript) | Built |
-| Onboarding: welcome, screen access, microphone, next-stage model card | Built |
-| Live screen preview of the main display | Built (Electron) |
-| Browser preview fallback with a clearly labelled demo desktop | Built |
-| States: idle, listening, thinking, acting, with smooth motion | Built |
-| Scripted demo task with pointer, highlight, annotation and activity timeline | Built |
-| Interrupting a task with the mic, the Interrupt button, or by typing | Built (mock) |
-| Model connection (Ollama or compatible endpoint) | Next stage |
-| Mouse and keyboard control across apps | Next stage |
+| Onboarding: welcome, screen access, microphone, model card | Built |
+| Live screen capture: whole screen or focused window, up to 30 fps | Built (Electron) |
+| Real control on Windows: move, click, double-click, type, scroll, press keys | Built |
+| Safe stop: Esc or the Stop button ends a run at once | Built |
+| Ask first on password fields, sign-in and payment screens, Windows system dialogs | Built |
+| Gale's own cursor: amber ring with a short trail, click ping, target ring | Built |
+| Model setup: local Ollama on 127.0.0.1:11434, or any cloud chat endpoint | Built |
+| See-act loop with one action per step, short history, 20 actions / 90 s cap | Built |
+| Demo mode for when no model is set | Built |
+| Scripted demo task with pointer, highlight and annotation | Built |
+| Speech input and wake word | Stage 3 |
+| macOS build and input control | Stage 4 |
+
+### Fixes in this stage
+
+- **The task panel stays open.** A finished or stopped task never closes the panel. Escape stops a run or stops listening and keeps the panel open. Task panels close only from their own Close button or the X.
+- **Solid panels.** The panel surface is now as solid as the bar, so text in windows behind never shows through.
 
 ### Screens
 
-Run `npm run build` once, then `npm run shot` to render the main states at 1440 × 1000 into `docs/screenshots/`: onboarding (welcome, screen, voice, ready), live view, the demo task while acting and when complete, listening, idle, and settings. The script also builds a 2×2 overview sheet, `overview.webp`. Generated images are not committed; run the script to refresh them after a design change.
+The overview above shows, in reading order: the welcome step of onboarding, the live view panel, a live task in motion, and the model settings. When no panel is open, the window collapses to a single 74 px glass pill.
 
-The states shown are: the welcome step of onboarding, the live view panel, the demo task on its annotation step, and the listening bar. When no panel is open, the window collapses to a single 74 px glass pill.
+More screens are rendered by `npm run shot`: `05-live-view`, `06-demo-acting`, `07-demo-complete`, `10-settings-demo`, `11-settings-local`, `12-settings-cloud`, `13-run-acting`, `14-run-complete`, `15-run-confirm`, `16-overlay`.
 
-In the desktop app the window is transparent, so the glass surfaces sit over your real desktop instead of the illustrated wallpaper.
+All screenshots are rendered at 1440 × 1000 from the built web preview. In the desktop app the window is transparent, so the glass surfaces sit over your real desktop instead of the illustrated wallpaper. The run and overlay shots use the preview's fake loop and sample desktop.
 
 ## Run it
 
-Requirements: Node.js 20 or newer (tested on Node 24), npm, and Windows 10/11 x64 for the desktop app.
+Requirements: Node.js 20 or newer (tested on Node 24), npm, and Windows 10/11 x64 for real capture, input and the overlay.
 
 ```bash
 npm install
 npm run dev          # Vite renderer + Electron desktop window
+npm test             # Unit tests for the action parser, config, provider and loop
 ```
 
-`npm run dev:web` starts only the browser preview at `http://127.0.0.1:5173`. There is no Electron window there, so Gale uses a sample desktop and simulates system permission prompts. The preview labels that view `Demo view` instead of `Live`.
+`npm run dev:web` starts only the browser preview at `http://127.0.0.1:5173`. There is no Electron window there, so Gale uses a sample desktop, simulates permission prompts, fakes local model discovery and plays a fake run for the run panel. The preview labels that view `Demo view`.
 
 ### Build and package
 
 ```bash
-npm run build        # Typecheck, build the renderer, compile the Electron process
+npm run build        # Typecheck (renderer, desktop, tests), build the renderer, compile Electron
 npm run start        # Build, then open the Electron window
-npm run dist:win      # On Windows: NSIS installer -> release/Gale-0.1.0-win-x64.exe
-npm run dist:win:zip  # Portable Windows zip -> release/Gale-0.1.0-win-x64.zip (also works when cross-building on Linux)
-npm run dist          # Installer for the current platform
+npm run dist:win      # On Windows: NSIS installer -> release/Gale-0.2.0-win-x64.exe
+npm run dist:win:zip  # Portable Windows zip -> release/Gale-0.2.0-win-x64.zip
 ```
 
 Other scripts:
 
 | Script | What it does |
 | --- | --- |
-| `npm run typecheck` | Typechecks the renderer and Electron code without emitting files |
-| `npm run icons` | Regenerates `resources/icon.ico` and `resources/icon.png` from one vector. `npm run build` runs this automatically |
-| `npm run shot` | Builds nothing; captures the main states from `dist/` as PNGs and writes a 2×2 overview sheet to `docs/screenshots/overview.webp`. Run `npm run build` first, and install Chromium once with `npx playwright install chromium` |
+| `npm run typecheck` | Typechecks the renderer, Electron code and tests without emitting files |
+| `npm run icons` | Regenerates `resources/icon.ico` and `resources/icon.png`. `npm run build` runs this automatically |
+| `npm run shot` | Captures the main states from `dist/` as PNGs and writes the README overview. Run `npm run build` first, and install Chromium once with `npx playwright install chromium` |
 
 ## Using Gale
 
-1. **Onboarding.** On first launch Gale opens a four-step setup card under the bar. It explains the product, asks for screen access, asks for the microphone, and shows what is coming for model setup. You can skip any step; typing always works without a microphone.
-2. **The bar.** The left pill always shows one of four states: `Idle`, `Listening`, `Thinking`, or `Acting`. During the demo it also shows which action is running, for example `2/4`.
-   - Type a request and press Enter, or type while Gale is working to steer it.
-   - Press the round mic button to enter `Listening`. Press it again or press Escape to stop. The microphone is not recorded in Stage 1; this state is ready for speech input in a later stage.
-   - `Demo` plays a short scripted task with no model and no real clicks. It opens the activity panel automatically.
-   - The screen button opens **What Gale sees**. The sliders button opens **Settings**.
-3. **Interrupting.** While the demo is thinking or acting, press the mic button, the **Interrupt** button in the panel, or type in the bar. The running script stops immediately. Typing starts the next task; the mic opens `Listening`.
-4. **After setup.** Gale remembers that onboarding is done and opens as the compact bar on later launches. Use **Settings → Replay setup** to run the tour again.
+1. **Onboarding.** On first launch Gale opens a four-step setup card under the bar: welcome, screen access, microphone, ready. You can skip any step; typing always works without a microphone.
+2. **The bar.** The left pill shows the state. While a task runs it shows the real action in plain words, for example `Clicking Send`, with the action count such as `2/20`. The pill next to it shows the model in use (`No model`, a local model name, or a cloud model name). A green dot means local, an iris dot means cloud.
+   - Type a request and press Enter. With a model set, Gale runs a real task. Without one, Gale plays the scripted demo task.
+   - The coral square button stops the running task at once. The mic button enters `Listening` when nothing is running.
+   - `Demo` plays the short scripted task with no model and no real clicks.
+   - The screen button opens **What Gale sees** (whole screen or focused window). The sliders button opens **Settings**.
+3. **Stopping.** Press Esc or the Stop button in the bar or panel. Gale stops at once, hides the cursor overlay, and keeps the panel open with a plain line about what happened.
+4. **Model setup.** Open Settings. The Model card has two choices:
+   - **Local.** Gale looks for Ollama on `127.0.0.1:11434` by itself, lists the models you pulled, and you pick one. Requests stay on this PC.
+   - **Cloud.** Enter the base URL (for example `https://your-provider.example/v1`), the model name and your API key. Gale uses the standard `/chat/completions` request shape at that address. The key is stored only in the Gale config file on this PC and is sent only to that address. `Test connection` checks the endpoint and key.
+   - **Use demo mode** removes the model choice and keeps the scripted demo working.
+5. **What you see while Gale acts.** Gale's own cursor is a separate click-through overlay: a soft amber ring with a short trail follows where Gale is about to act, a small ping shows a click, and an amber ring marks the target it points at. The overlay never blocks your mouse and is excluded from screen capture on Windows.
 
-## What Gale can and cannot do in Stage 1
+## The loop
+
+1. Gale takes one screenshot of the main display (up to 1280 px wide) and sends it with your request and a short history of the last actions to the chosen model.
+2. The model must answer with one JSON action: `click`, `double_click`, `type`, `key`, `scroll` or `done`. Coordinates are pixels in the screenshot it received, with an optional `box` for the target ring and a short `label` for the bar.
+3. Gale checks the reply. If it is not valid JSON or not a usable action, Gale asks the model once more. A second bad reply stops the run with: `Gale stopped: the model did not reply with a usable action.`
+4. Gale checks the active window. If it is a password or sign-in screen, a payment screen or a Windows system dialog, Gale asks you first: **Allow once** or **Stop**. Nothing moves on screen until you answer.
+5. Gale moves the amber ring to the target, shows the target ring, performs the action on Windows, and takes a new screenshot. The bar shows the real action in plain words.
+6. The loop stops when the model returns `done`, you press Esc or Stop, or a cap is reached: **20 actions** or **90 seconds**. The bar shows the current count, for example `7/20`.
+
+## What Gale can and cannot do in Stage 2
 
 **It does:**
 
-- Show the bar at the top center of the primary display, always on top, frameless and transparent.
-- Resize the transparent window to fit the bar plus the open panel, staying top-centered.
-- List the main display with `desktopCapturer` and show a live, local preview at up to 15 fps.
-- Ask for and show the state of screen and microphone permissions.
-- Run the four visual states and the scripted demo task, including a simulated pointer, click ring, highlight box and annotation label.
-- Keep onboarding state in a small JSON file in the app's user-data folder.
+- Show the bar at the top center of the primary display, always on top, frameless and transparent, and resize the window to fit the bar plus the open panel.
+- Stream the live desktop itself (whole screen or focused window) at up to 30 fps in the panel.
+- Capture the main display for the loop and send frames only to the model you configured.
+- Move the mouse, click, double-click, type text, scroll and press keys on Windows.
+- Stop at once on Esc (global while a run is active) or the Stop button.
+- Ask before any action on password or sign-in screens, payment screens and Windows system dialogs, using the active window title, process and dialog class.
+- Draw Gale's own cursor overlay and keep it click-through and out of captures.
+- Discover local Ollama models, list them, and call them without any key.
+- Call any cloud endpoint with the standard chat-completions request shape, with the key stored only on this PC.
+- Keep the scripted demo working when no model is set.
 
 **It does not yet:**
 
-- Move the real mouse, click, type, draw on the real screen, or read the screen contents into a model.
-- Connect to a model. The model card in onboarding and the row in Settings are intentionally informational.
-- Transcribe speech. `Listening` is a live visual state and a permission check in this stage.
-- Ship a macOS build. The Electron code includes macOS permission checks, and `npm run dist:mac` is configured, but the target order is Windows first, then macOS.
-- Have a tray icon or global hotkey yet.
+- Transcribe speech. `Listening` is still a visual state and a permission check.
+- Control macOS or Linux. Real input, the focused-window capture and the overlay are Windows only in this stage. On other systems the loop stops with a plain line.
+- Read screen contents through accessibility APIs. Safety checks use the active window's title, process name and dialog class, so a password field inside a neutral window title is not detected on its own.
+- Ship a macOS build or a tray icon / global hotkey.
+- Include `package-lock.json` in the repository.
 
 ## How it works
 
 ```
-electron/main.ts       Window, always-on-top positioning, desktopCapturer, permissions, IPC
-electron/preload.ts    Narrow contextBridge API exposed as window.gale
-src/App.tsx            Panel routing, state machine, onboarding and capture orchestration
-src/hooks/             Screen capture stream, scripted task runner
-src/components/        TopBar, Onboarding, ScreenPreview, panels, brand mark, illustrations
-src/lib/               Electron/browser bridge and the demo script
-src/styles/            Design system, glass surfaces, motion, responsive panel layouts
-scripts/               Icon generator and screenshot capture
-resources/             App icons (.ico with 16-256 px images, .png)
+electron/main.ts           Window, capture sources, config file, IPC, overlay, global Esc
+electron/preload.ts        Narrow contextBridge API exposed as window.gale
+electron/agent.ts          Wires the loop to capture, provider, input and overlay
+electron/control.ts        Windows input and foreground-window info through PowerShell + Win32
+electron/overlay.ts        Click-through overlay window over the primary display
+electron/lib/actions.ts    Action parsing, plain-word text, safety rules (pure)
+electron/lib/config.ts     Config shape, key handling, public view (pure)
+electron/lib/provider.ts   Local model list, chat completions, endpoint check (pure)
+electron/lib/loop.ts       The see-act loop with caps, retries and confirmations (pure)
+src/App.tsx                Panel routing, state machine, run orchestration
+src/hooks/                 Screen capture, scripted task runner, real run subscription
+src/components/            TopBar, panels (onboarding, preview, demo, run, settings), preview
+src/overlay/Overlay.tsx    Gale's own cursor: amber ring, trail, ping, target ring
+src/lib/                   Electron/browser bridge, fake preview run, demo script
+src/styles/                Design system, glass surfaces, motion, overlay, responsive layouts
+tests/                     Unit tests (node --test) for parser, config, provider, loop
+scripts/                   Icon generator and screenshot capture
 ```
 
-- **Renderer:** React 19, TypeScript, Vite. Fonts (Instrument Sans and JetBrains Mono) are bundled, so Gale has no network dependency for its UI. Package icons are generated by `scripts/make-icon.mjs` and are not stored in git.
-- **Desktop:** Electron 39 with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`. The renderer talks to the main process only through the small API in `preload.ts`.
-- **Navigation:** New windows and remote navigation are blocked. A Content Security Policy limits the renderer to local assets.
-- **Window placement:** The window is 960 px wide. The renderer reports its content height after every layout change, and the main process resizes the transparent window around it. The bar and panels are 900 px wide and stay centered. If the work area changes, the window is re-centered on the primary display.
-- **Live preview:** The main process chooses the primary display with `desktopCapturer`, and the renderer opens a `getUserMedia` desktop stream from that source. The stream is stopped when the last preview surface closes.
-- **Mock mode:** `src/lib/script.ts` defines five steps (one thinking step and four acting steps). The preview panel draws the pointer and annotation as overlays; nothing is sent to another app.
+- **Renderer:** React 19, TypeScript, Vite. Fonts (Instrument Sans and JetBrains Mono) are bundled, so Gale has no network dependency for its UI.
+- **Desktop:** Electron 39 with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`. The renderer talks to the main process only through the small API in `preload.ts`. The model calls happen in the main process, so the page needs no network access and never sees the cloud key.
+- **Input:** each action runs a short PowerShell script that calls the Win32 input API (`SetCursorPos`, `SendInput`, `mouse_event`) after setting DPI awareness. There is no native add-on to compile. Typing uses Unicode input so any layout works.
+- **Overlay:** a separate transparent, focusable-off, click-through window over the primary display. On Windows it sets content protection so its ring never appears in the screenshots the model sees.
+- **Safety:** before an action, Gale reads the foreground window (title, process name, class) and checks it for system dialogs (including Windows common dialogs), password/sign-in screens and payment screens. A match pauses the loop until you choose **Allow once** or **Stop**.
 
 ### Privacy
 
-Screen frames are captured and displayed on the device. In this stage they are not uploaded anywhere because no model is connected. When a model is added later, only the frames needed for a request should go to the endpoint the user configures.
+Screenshots stay on this PC until a run sends them to the model you configured. Local models receive them on `127.0.0.1`. A cloud model receives them at the base URL you entered, with your key, and nowhere else. The key is stored only in the Gale config file in the app's user-data folder and is never sent to the window.
 
 ## Design notes
 
-- **Surface:** deep ink glass with a soft mint-to-aqua accent, warm ivory text, and 1 px highlights instead of heavy borders.
-- **State color:** idle is neutral slate, listening is aqua, thinking is iris, acting is lime. Color is always paired with a label and a shape, never used alone.
-- **Type:** Instrument Sans for UI and display, JetBrains Mono for micro labels and step counts.
-- **Motion:** panel enter and step transitions, a breathing halo, waveform bars, a thinking sweep, a traveling pointer, click rings and an annotation pop. All motion respects `prefers-reduced-motion`.
+- **Surface:** deep ink glass with a soft mint-to-aqua accent, warm ivory text, and 1 px highlights instead of heavy borders. Panels are 98.5% opaque, so windows behind never ghost through.
+- **State color:** idle is neutral slate, listening is aqua, thinking is iris, acting is lime. Color is always paired with a label or the real action text, never used alone.
+- **Gale's cursor:** amber, distinct from the UI accents, so it reads as "Gale is here" over any desktop. Ring, trail, ping and target ring are all drawn in the overlay window.
+- **Type:** Instrument Sans for UI and display, JetBrains Mono for micro labels, model names and step counts.
+- **Motion:** panel enter and step transitions, a breathing halo, waveform bars, a thinking sweep and the amber cursor glide. All motion respects `prefers-reduced-motion`.
 
 ## Roadmap
 
-1. **Stage 2 — Model and real control.** Bring-your-own endpoint setup, a screen-understanding loop, real pointer/keyboard actions, and a safety brake.
+1. ~~**Stage 2 — Model and real control.** Bring-your-own endpoint setup, a screen-understanding loop, real pointer/keyboard actions, and a safety brake.~~ Done.
 2. **Stage 3 — Voice.** Speech input, wake word, mid-task steering and spoken confirmations.
 3. **Stage 4 — macOS.** Signed and notarized build, screen-recording and microphone permission flows, and platform-specific input control.
 
