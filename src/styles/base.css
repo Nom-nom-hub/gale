@@ -110,6 +110,11 @@ ol {
   padding: 10px 30px 28px;
 }
 
+/* On the real desktop the window hugs the bar: less empty window over your apps. */
+.app-frame.is-desktop {
+  padding-bottom: 14px;
+}
+
 .app-stack {
   display: flex;
   flex-direction: column;

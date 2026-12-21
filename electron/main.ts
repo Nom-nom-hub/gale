@@ -27,7 +27,7 @@ import { createOverlayWindow, placeOverlay } from './overlay.ts';
 type PermissionState = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
 
 const WINDOW_WIDTH = 960;
-const COLLAPSED_HEIGHT = 112;
+const COLLAPSED_HEIGHT = 98;
 const INITIAL_HEIGHT = 760;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const INDEX_FILE = path.join(__dirname, '..', 'dist', 'index.html');
@@ -108,6 +108,11 @@ function createWindow(): void {
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (process.platform === 'win32') {
+    // Keep Gale's own bar and panel out of screenshots, so the model never sees
+    // Gale over the app it is working on.
+    mainWindow.setContentProtection(true);
+  }
 
   // The window sizes itself to its content. The user cannot drag-resize it.
   mainWindow.on('will-resize', (event) => event.preventDefault());
@@ -415,4 +420,3 @@ if (!gotLock) {
     if (process.platform !== 'darwin') app.quit();
   });
 }
-
