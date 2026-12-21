@@ -14,6 +14,8 @@ export type ModelChoice =
 export type GaleConfig = {
   onboarded: boolean;
   model: ModelChoice;
+  /** How long Gale waits for one model answer before it retries once. */
+  requestTimeoutSec: number;
 };
 
 /** Config as the window may see it: the cloud key is replaced by a flag. */
@@ -25,6 +27,7 @@ export type PublicModelChoice =
 export type PublicConfig = {
   onboarded: boolean;
   model: PublicModelChoice;
+  requestTimeoutSec: number;
 };
 
 export type ModelPatch = {
@@ -40,10 +43,23 @@ export const LOCAL_HOST = '127.0.0.1:11434';
 export const DEFAULT_LOCAL_BASE = 'http://127.0.0.1:11434/v1';
 export const OLLAMA_TAGS_URL = 'http://127.0.0.1:11434/api/tags';
 
+/** A cold local model can take minutes to answer its first request. */
+export const DEFAULT_REQUEST_TIMEOUT_SEC = 180;
+export const MIN_REQUEST_TIMEOUT_SEC = 15;
+export const MAX_REQUEST_TIMEOUT_SEC = 600;
+
 export const DEFAULT_CONFIG: GaleConfig = {
   onboarded: false,
   model: { mode: 'demo' },
+  requestTimeoutSec: DEFAULT_REQUEST_TIMEOUT_SEC,
 };
+
+/** Clamps a timeout in seconds into the allowed range. Junk falls back to the default. */
+export function normalizeTimeoutSec(raw: unknown): number {
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(value)) return DEFAULT_REQUEST_TIMEOUT_SEC;
+  return Math.min(MAX_REQUEST_TIMEOUT_SEC, Math.max(MIN_REQUEST_TIMEOUT_SEC, Math.round(value)));
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -123,6 +139,7 @@ export function normalizeConfig(raw: unknown): GaleConfig {
   return {
     onboarded: raw.onboarded === true,
     model: normalizeModelChoice(raw.model),
+    requestTimeoutSec: normalizeTimeoutSec(raw.requestTimeoutSec),
   };
 }
 
@@ -138,6 +155,8 @@ export function mergeConfig(current: GaleConfig, patch: unknown): GaleConfig {
   const next: GaleConfig = {
     onboarded: typeof patch.onboarded === 'boolean' ? patch.onboarded : base.onboarded,
     model: base.model,
+    requestTimeoutSec:
+      patch.requestTimeoutSec === undefined ? base.requestTimeoutSec : normalizeTimeoutSec(patch.requestTimeoutSec),
   };
 
   const modelPatch = patch.model;
@@ -178,9 +197,10 @@ export function publicConfig(config: GaleConfig): PublicConfig {
         model: clean.model.model,
         hasKey: clean.model.apiKey.length > 0,
       },
+      requestTimeoutSec: clean.requestTimeoutSec,
     };
   }
-  return { onboarded: clean.onboarded, model: clean.model };
+  return { onboarded: clean.onboarded, model: clean.model, requestTimeoutSec: clean.requestTimeoutSec };
 }
 
 export type ModelSummary = {

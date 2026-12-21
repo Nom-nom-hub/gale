@@ -10,6 +10,7 @@ import type { GaleConfig } from './lib/config.ts';
 import { DEFAULT_LIMITS, runLoop } from './lib/loop.ts';
 import type { ConfirmRequest, LoopOverlay, RunUpdate, ScreenShot } from './lib/loop.ts';
 import { chatCompletion } from './lib/provider.ts';
+import { fitShotSize, MAX_SHOT_WIDTH } from './lib/shot.ts';
 import { clickAt, getForegroundInfo, pressKeys, scrollAt, typeText } from './control.ts';
 import { sendOverlayEvent } from './overlay.ts';
 
@@ -70,12 +71,12 @@ function toPhysical(bounds: ImageBounds, display: Display, x: number, y: number)
 
 async function captureScreen(): Promise<ScreenShot> {
   const display = screen.getPrimaryDisplay();
-  const ratio = display.size.height / Math.max(1, display.size.width);
-  const width = 1280;
-  const height = Math.max(360, Math.round(width * ratio));
+  const scale = display.scaleFactor || 1;
+  // One image, at most 1280 px wide, so the request stays small on 4K screens.
+  const target = fitShotSize(display.size.width * scale, display.size.height * scale, MAX_SHOT_WIDTH);
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
-    thumbnailSize: { width, height },
+    thumbnailSize: { width: target.width, height: target.height },
     fetchWindowIcons: false,
   });
   const primary = sources.find((source) => source.display_id === String(display.id)) ?? sources[0];
@@ -214,7 +215,7 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
             apiKey: model.mode === 'cloud' ? model.apiKey : undefined,
             messages,
             signal: state.controller.signal,
-            timeoutMs: 60_000,
+            timeoutMs: config.requestTimeoutSec * 1000,
           }),
         execute: executeAction,
         overlay: makeOverlay(() => latestBounds),

@@ -22,6 +22,15 @@ export type ChatMessage = {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A cold local model can take minutes to answer its first request. */
+export const DEFAULT_CHAT_TIMEOUT_MS = 180_000;
+
+/** One pulled local model, with whether it can look at a screen image. */
+export type LocalModelInfo = {
+  name: string;
+  vision: boolean;
+};
+
 export type ProviderErrorCode =
   | 'network'
   | 'timeout'
@@ -104,10 +113,31 @@ async function request(
 
 export type LocalModelsResult = {
   found: boolean;
-  models: string[];
+  models: LocalModelInfo[];
   baseUrl: string;
   error?: string;
 };
+
+/**
+ * Model families that can see images. Used only when the local service does
+ * not list capabilities for a model. Anything not listed here is treated as
+ * unable to see images, because screen work needs image input.
+ */
+const VISION_NAME_PATTERN =
+  /(^|[/:_-])(llava|bakllava|llava-phi|llava-llama|llama3\.2-vision|llama4|llama-?vision|moondream|minicpm-v|minicpm-o|qwen2\.5-?vl|qwen2-?vl|qwen3-?vl|qwen3\.\d-vl|qwen-vl|gemma3|gemma3n|gemma4|pixtral|internvl|cogvlm|granite3\.\d?-vision|granite4.*vision|mistral-small3\.[12]|phi-?3\.5-vision|phi-?4-multimodal|kimi-vl|minicpm|idefics|paligemma|blip)/i;
+
+/**
+ * Decides whether a local model can take an image. The local service's
+ * capability list wins when it is present. Otherwise a short list of known
+ * image-capable model names is used.
+ */
+export function modelSeesImages(name: string, capabilities?: unknown): boolean {
+  if (Array.isArray(capabilities)) {
+    return capabilities.some((entry) => typeof entry === 'string' && entry.trim().toLowerCase() === 'vision');
+  }
+  const base = name.trim().toLowerCase().split(':')[0];
+  return VISION_NAME_PATTERN.test(base);
+}
 
 /**
  * Looks for Ollama on this PC and lists the models the user has pulled.
@@ -137,17 +167,19 @@ export async function listLocalModels(options: {
     }
     const data = (await response.json()) as unknown;
     const rawModels = Array.isArray((data as { models?: unknown })?.models) ? (data as { models: unknown[] }).models : [];
-    const names = new Set<string>();
+    const found = new Map<string, LocalModelInfo>();
     for (const entry of rawModels) {
       if (typeof entry === 'string') {
-        names.add(entry.trim());
+        const name = entry.trim();
+        if (name) found.set(name, { name, vision: modelSeesImages(name) });
       } else if (entry && typeof entry === 'object') {
         const record = entry as Record<string, unknown>;
         const name = typeof record.name === 'string' ? record.name : typeof record.model === 'string' ? record.model : '';
-        if (name.trim()) names.add(name.trim());
+        const clean = name.trim();
+        if (clean) found.set(clean, { name: clean, vision: modelSeesImages(clean, record.capabilities) });
       }
     }
-    const models = [...names].filter(Boolean).sort((a, b) => a.localeCompare(b));
+    const models = [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
     return { found: true, models, baseUrl };
   } catch (error) {
     const message =
@@ -215,7 +247,7 @@ export async function chatCompletion(options: ChatOptions): Promise<string> {
 
   const response = await request(fetchImpl, url, { method: 'POST', headers, body }, 'model endpoint', {
     signal: options.signal,
-    timeoutMs: options.timeoutMs ?? 60_000,
+    timeoutMs: options.timeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS,
   });
 
   if (!response.ok) throw statusError(response.status, 'model endpoint');
