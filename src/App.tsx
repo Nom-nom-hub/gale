@@ -55,7 +55,7 @@ export default function App() {
   const [micError, setMicError] = useState<string | null>(null);
 
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: '0.2.0',
+    version: '0.2.1',
     platform: isDesktop ? 'desktop' : 'web',
     isPackaged: false,
   });
@@ -74,9 +74,11 @@ export default function App() {
     ? 'listening'
     : task.status === 'thinking' || (runActive && agent.run.phase === 'thinking')
       ? 'thinking'
-      : task.status === 'acting' || (runActive && (agent.run.phase === 'acting' || agent.run.phase === 'confirm'))
-        ? 'acting'
-        : 'idle';
+      : runActive && agent.run.phase === 'loading'
+        ? 'loading'
+        : task.status === 'acting' || (runActive && (agent.run.phase === 'acting' || agent.run.phase === 'confirm'))
+          ? 'acting'
+          : 'idle';
 
   const captureWanted =
     panel === 'preview' ||
@@ -237,6 +239,12 @@ export default function App() {
     (options: { baseUrl?: string; apiKey?: string }): Promise<CheckResult> => bridge.checkCloud(options),
     [],
   );
+
+  const saveTimeout = useCallback(async (seconds: number): Promise<GaleConfig> => {
+    const next = await bridge.setConfig({ requestTimeoutSec: seconds });
+    setConfig(next);
+    return next;
+  }, []);
 
   /** Stops any running task and keeps the panel open, so the user sees where it stopped. */
   const stopAll = useCallback(() => {
@@ -526,6 +534,7 @@ export default function App() {
               isDesktop={isDesktop}
               config={config}
               onSaveModel={saveModel}
+              onSaveTimeout={saveTimeout}
               onDiscoverLocal={discoverLocal}
               onCheckCloud={checkCloud}
               onReplayOnboarding={handleReplayOnboarding}

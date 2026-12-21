@@ -4,16 +4,21 @@ import type {
   AppInfo,
   CheckResult,
   GaleConfig,
+  LocalModelInfo,
   LocalModelsResult,
   ModelPatch,
 } from '../types';
 import { PanelHeader } from './PanelHeader';
+
+const MIN_TIMEOUT_SEC = 15;
+const MAX_TIMEOUT_SEC = 600;
 
 type SettingsPanelProps = {
   appInfo: AppInfo;
   isDesktop: boolean;
   config: GaleConfig;
   onSaveModel: (patch: ModelPatch) => Promise<GaleConfig>;
+  onSaveTimeout: (seconds: number) => Promise<GaleConfig>;
   onDiscoverLocal: (baseUrl?: string) => Promise<LocalModelsResult>;
   onCheckCloud: (options: { baseUrl?: string; apiKey?: string }) => Promise<CheckResult>;
   onReplayOnboarding: () => void;
@@ -48,6 +53,7 @@ export function SettingsPanel({
   isDesktop,
   config,
   onSaveModel,
+  onSaveTimeout,
   onDiscoverLocal,
   onCheckCloud,
   onReplayOnboarding,
@@ -56,7 +62,7 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const [tab, setTab] = useState<'local' | 'cloud'>(config.model.mode === 'cloud' ? 'cloud' : 'local');
   const [localState, setLocalState] = useState<LocalState>('idle');
-  const [localModels, setLocalModels] = useState<string[]>([]);
+  const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
   const [selectedLocal, setSelectedLocal] = useState(
     config.model.mode === 'local' ? config.model.model : '',
@@ -68,6 +74,8 @@ export function SettingsPanel({
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const [timeoutSec, setTimeoutSec] = useState(String(config.requestTimeoutSec));
+  const [savingTimeout, setSavingTimeout] = useState(false);
 
   const discover = useCallback(async () => {
     setLocalState('loading');
@@ -84,8 +92,9 @@ export function SettingsPanel({
       setLocalState('ready');
       setLocalModels(result.models);
       setSelectedLocal((current) => {
-        if (current && result.models.includes(current)) return current;
-        return result.models[0] ?? '';
+        const kept = result.models.find((model) => model.name === current && model.vision);
+        if (kept) return kept.name;
+        return result.models.find((model) => model.vision)?.name ?? '';
       });
     } catch {
       setLocalState('missing');
@@ -99,8 +108,13 @@ export function SettingsPanel({
   }, [discover, localState, tab]);
 
   const saveLocal = useCallback(async () => {
-    if (!selectedLocal) {
+    const picked = localModels.find((model) => model.name === selectedLocal);
+    if (!selectedLocal || !picked) {
       setStatus({ tone: 'error', text: 'Pick a model first.' });
+      return;
+    }
+    if (!picked.vision) {
+      setStatus({ tone: 'error', text: `${picked.name} cannot see images. Pick a model that can see images for screen work.` });
       return;
     }
     setSaving(true);
@@ -117,7 +131,29 @@ export function SettingsPanel({
     } finally {
       setSaving(false);
     }
-  }, [onSaveModel, selectedLocal]);
+  }, [localModels, onSaveModel, selectedLocal]);
+
+  const saveTimeoutValue = useCallback(async () => {
+    const value = Number(timeoutSec);
+    if (!Number.isFinite(value) || value < MIN_TIMEOUT_SEC || value > MAX_TIMEOUT_SEC) {
+      setStatus({ tone: 'error', text: `Enter a timeout from ${MIN_TIMEOUT_SEC} to ${MAX_TIMEOUT_SEC} seconds.` });
+      return;
+    }
+    setSavingTimeout(true);
+    setStatus(null);
+    try {
+      const next = await onSaveTimeout(Math.round(value));
+      setTimeoutSec(String(next.requestTimeoutSec));
+      setStatus({
+        tone: 'ok',
+        text: `Gale waits up to ${next.requestTimeoutSec} seconds for one answer, then retries once.`,
+      });
+    } catch {
+      setStatus({ tone: 'error', text: 'Gale could not save the timeout.' });
+    } finally {
+      setSavingTimeout(false);
+    }
+  }, [onSaveTimeout, timeoutSec]);
 
   const saveCloud = useCallback(async () => {
     const baseUrl = cloudBase.trim();
@@ -261,23 +297,48 @@ export function SettingsPanel({
               </div>
 
               {localState === 'ready' && localModels.length > 0 && (
-                <div className="model-options" role="radiogroup" aria-label="Pulled models">
-                  {localModels.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedLocal === name}
-                      className={`model-option ${selectedLocal === name ? 'is-picked' : ''}`}
-                      onClick={() => setSelectedLocal(name)}
-                    >
-                      <span className="model-option__check" aria-hidden="true">
-                        {selectedLocal === name && <Check size={10} strokeWidth={3.2} />}
-                      </span>
-                      <span className="model-option__name">{name}</span>
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="model-options" role="radiogroup" aria-label="Pulled models that can see images">
+                    {localModels.map((model) => {
+                      const usable = model.vision;
+                      return (
+                        <button
+                          key={model.name}
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedLocal === model.name}
+                          aria-disabled={!usable}
+                          disabled={!usable}
+                          title={
+                            usable
+                              ? `${model.name} can see images and can do screen work.`
+                              : `${model.name} cannot take an image, so it is not usable for screen work.`
+                          }
+                          className={`model-option ${selectedLocal === model.name ? 'is-picked' : ''} ${usable ? '' : 'is-unusable'}`}
+                          onClick={() => {
+                            if (usable) setSelectedLocal(model.name);
+                          }}
+                        >
+                          <span className="model-option__check" aria-hidden="true">
+                            {selectedLocal === model.name && <Check size={10} strokeWidth={3.2} />}
+                          </span>
+                          <span className="model-option__name">{model.name}</span>
+                          {!usable && <span className="model-option__note">Cannot see images · not usable for screen work</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {localModels.some((model) => !model.vision) && (
+                    <p className="model-hint">
+                      Greyed-out models cannot take an image, so Gale cannot use them to see your screen.
+                    </p>
+                  )}
+                  {!localModels.some((model) => model.vision) && (
+                    <p className="model-empty">
+                      None of the pulled models can see images. Pull an image-capable model in Ollama, then refresh.
+                    </p>
+                  )}
+                </>
               )}
 
               {localState === 'ready' && localModels.length === 0 && (
@@ -377,11 +438,43 @@ export function SettingsPanel({
                 )}
               </div>
               <p className="model-hint">
-                Any provider with a standard chat-completions API works. The key is kept only in the Gale
-                config on this PC and is sent only to this address.
+                Any provider with a standard chat-completions API works. Use a model that can see images:
+                a text-only model cannot look at your screen. The key is kept only in the Gale config on this
+                PC and is sent only to this address.
               </p>
             </div>
           )}
+
+          <div className="model-timeout">
+            <label className="model-timeout__copy" htmlFor="gale-request-timeout">
+              <strong>Request timeout</strong>
+              <span>
+                How long Gale waits for one answer before it retries once. A cold local model can take a few
+                minutes on its first request. 15 to 600 seconds.
+              </span>
+            </label>
+            <div className="model-timeout__control">
+              <input
+                id="gale-request-timeout"
+                type="number"
+                min={MIN_TIMEOUT_SEC}
+                max={MAX_TIMEOUT_SEC}
+                step={15}
+                value={timeoutSec}
+                onChange={(event) => setTimeoutSec(event.target.value)}
+                aria-label="Request timeout in seconds"
+              />
+              <span>seconds</span>
+              <button
+                type="button"
+                className="btn btn--glass btn--compact"
+                onClick={() => void saveTimeoutValue()}
+                disabled={savingTimeout}
+              >
+                Save timeout
+              </button>
+            </div>
+          </div>
 
           {status && (
             <p className={`model-message is-${status.tone}`} role="status">
@@ -409,7 +502,7 @@ export function SettingsPanel({
               {appInfo.electron ? ` · Electron ${appInfo.electron}` : ''}
             </span>
           </div>
-          <span className="settings-pill settings-pill--mint">Stage 2 · real actions</span>
+          <span className="settings-pill settings-pill--mint">Stage 2.1 · real actions</span>
         </div>
       </div>
 
