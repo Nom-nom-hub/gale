@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { ArrowUp, Command, CornerDownLeft, MonitorUp, Play, Settings2, Square } from 'lucide-react';
-import type { GaleState, PanelKind } from '../types';
+import type { GaleState, PanelKind, PublicModelChoice } from '../types';
 import { GaleMark } from './GaleMark';
 
 type TopBarProps = {
@@ -9,27 +9,35 @@ type TopBarProps = {
   input: string;
   inputRef: RefObject<HTMLInputElement | null>;
   taskRunning: boolean;
-  actStep: number;
-  totalActSteps: number;
+  /** Plain words for the action in progress, for example "Clicking Send". */
+  actionText: string | null;
+  actCount: number;
+  actTotal: number;
+  model: PublicModelChoice;
   onInputChange: (value: string) => void;
   onSubmit: () => void;
   onDemo: () => void;
+  onStop: () => void;
   onMic: () => void;
   onPreview: () => void;
   onSettings: () => void;
 };
 
-const STATE_LABEL: Record<GaleState, string> = {
-  idle: 'Idle',
-  listening: 'Listening',
-  thinking: 'Thinking',
-  acting: 'Acting',
-};
-
 function placeholderFor(state: GaleState): string {
   if (state === 'listening') return 'Listening… speak, or type to steer';
-  if (state === 'thinking' || state === 'acting') return 'Type to steer Gale mid-task…';
+  if (state === 'thinking' || state === 'acting') return 'Type to steer Gale…';
   return 'Ask Gale to do something…';
+}
+
+function modelTitle(model: PublicModelChoice): string {
+  if (model.mode === 'local') return `Local model via Ollama: ${model.model}`;
+  if (model.mode === 'cloud') return `Cloud model: ${model.model}`;
+  return 'No model set. Demo mode only. Open Settings to connect one.';
+}
+
+function modelLabel(model: PublicModelChoice): string {
+  if (model.mode === 'demo') return 'No model';
+  return model.model;
 }
 
 function StateGlyph({ state }: { state: GaleState }) {
@@ -62,16 +70,20 @@ export function TopBar({
   input,
   inputRef,
   taskRunning,
-  actStep,
-  totalActSteps,
+  actionText,
+  actCount,
+  actTotal,
+  model,
   onInputChange,
   onSubmit,
   onDemo,
+  onStop,
   onMic,
   onPreview,
   onSettings,
 }: TopBarProps) {
   const placeholder = placeholderFor(state);
+  const actingText = state === 'acting' ? actionText || 'Acting' : state === 'thinking' ? 'Thinking' : state === 'listening' ? 'Listening' : 'Idle';
 
   return (
     <header className="bar" data-state={state}>
@@ -85,12 +97,17 @@ export function TopBar({
 
       <span className="bar__divider" aria-hidden="true" />
 
-      <div className={`state-chip state-chip--${state}`} role="status" aria-live="polite">
+      <div
+        className={`state-chip state-chip--${state} ${state === 'acting' || state === 'thinking' ? 'has-action' : ''}`}
+        role="status"
+        aria-live="polite"
+        title={state === 'acting' ? `Acting: ${actingText}` : state === 'thinking' ? 'Thinking' : undefined}
+      >
         <StateGlyph state={state} />
-        <span className="state-chip__label">{STATE_LABEL[state]}</span>
-        {state === 'acting' && (
-          <span className="state-chip__meta" aria-label={`Step ${actStep} of ${totalActSteps}`}>
-            {actStep}/{totalActSteps}
+        <span className="state-chip__label">{actingText}</span>
+        {(state === 'acting' || state === 'thinking') && actTotal > 0 && (
+          <span className="state-chip__meta" aria-label={`Action ${actCount} of ${actTotal}`}>
+            {actCount}/{actTotal}
           </span>
         )}
       </div>
@@ -137,6 +154,11 @@ export function TopBar({
       </form>
 
       <div className="bar__actions">
+        <span className={`bar__model bar__model--${model.mode}`} title={modelTitle(model)} aria-label={modelTitle(model)}>
+          <i aria-hidden="true" />
+          <span className="bar__model-name">{modelLabel(model)}</span>
+        </span>
+
         <button
           type="button"
           className="bar__demo"
@@ -148,34 +170,32 @@ export function TopBar({
           <span>Demo</span>
         </button>
 
-        <button
-          type="button"
-          className={`bar__icon bar__mic ${state === 'listening' ? 'is-listening' : ''} ${
-            taskRunning ? 'is-interrupt' : ''
-          }`}
-          onClick={onMic}
-          title={
-            state === 'listening'
-              ? 'Stop listening'
-              : taskRunning
-                ? 'Interrupt Gale and speak'
-                : 'Speak to Gale'
-          }
-          aria-label={
-            state === 'listening'
-              ? 'Stop listening'
-              : taskRunning
-                ? 'Interrupt Gale and start listening'
-                : 'Start listening'
-          }
-          aria-pressed={state === 'listening'}
-        >
-          {state === 'listening' ? (
-            <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-          ) : (
-            <MicGlyph />
-          )}
-        </button>
+        {taskRunning ? (
+          <button
+            type="button"
+            className="bar__icon bar__stop"
+            onClick={onStop}
+            title="Stop Gale at once (Esc)"
+            aria-label="Stop Gale"
+          >
+            <Square size={13} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`bar__icon bar__mic ${state === 'listening' ? 'is-listening' : ''}`}
+            onClick={onMic}
+            title={state === 'listening' ? 'Stop listening' : 'Speak to Gale'}
+            aria-label={state === 'listening' ? 'Stop listening' : 'Start listening'}
+            aria-pressed={state === 'listening'}
+          >
+            {state === 'listening' ? (
+              <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+            ) : (
+              <MicGlyph />
+            )}
+          </button>
+        )}
 
         <button
           type="button"
