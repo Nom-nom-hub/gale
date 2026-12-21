@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.electron.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["node"],
+    "erasableSyntaxOnly": true
+  },
+  "include": ["tests/**/*.ts", "electron/lib/**/*.ts"]
+}
