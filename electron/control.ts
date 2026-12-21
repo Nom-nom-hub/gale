@@ -102,16 +102,24 @@ public static class GaleNative {
     if (!up) Thread.Sleep(4);
   }
   public static void TypeText(string text) {
+    string cr = ((char)13).ToString();
     foreach (char c in text) {
-      if (c == '\\r') continue;
+      if (c == cr) continue;
       if (c == '\\n') { Key(0x0D, false); Key(0x0D, true); continue; }
       if (c == '\\t') { Key(0x09, false); Key(0x09, true); continue; }
       SendUnicode(c, false);
       SendUnicode(c, true);
     }
   }
+  // Wraps a value as a JSON string. Built from char codes so the C# source stays plain.
   static string Q(string s) {
-    return "\"" + s.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", " ").Replace("\\n", " ").Replace("\\t", " ") + "\"";
+    string q = ((char)34).ToString();
+    string b = ((char)92).ToString();
+    string r = ((char)13).ToString();
+    string n = ((char)10).ToString();
+    string t = ((char)9).ToString();
+    string v = s.Replace(b + b, b + b + b + b).Replace(q, b + q).Replace(r, " ").Replace(n, " ").Replace(t, " ");
+    return q + v + q;
   }
   public static string Foreground() {
     IntPtr h = GetForegroundWindow();
@@ -125,12 +133,12 @@ public static class GaleNative {
     try { proc = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
     RECT r;
     if (!GetWindowRect(h, out r)) { r = new RECT(); }
-    return "{\"hwnd\":" + h.ToInt64()
-      + ",\"title\":" + Q(title.ToString())
-      + ",\"className\":" + Q(cls.ToString())
-      + ",\"processName\":" + Q(proc)
-      + ",\"left\":" + r.Left + ",\"top\":" + r.Top
-      + ",\"width\":" + (r.Right - r.Left) + ",\"height\":" + (r.Bottom - r.Top) + "}";
+    return "{" + Q("hwnd") + ":" + h.ToInt64()
+      + "," + Q("title") + ":" + Q(title.ToString())
+      + "," + Q("className") + ":" + Q(cls.ToString())
+      + "," + Q("processName") + ":" + Q(proc)
+      + "," + Q("left") + ":" + r.Left + "," + Q("top") + ":" + r.Top
+      + "," + Q("width") + ":" + (r.Right - r.Left) + "," + Q("height") + ":" + (r.Bottom - r.Top) + "}";
   }
 }
 `;
