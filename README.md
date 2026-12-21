@@ -32,6 +32,14 @@ Gale is an independent product. No AI model is bundled or named: you connect you
 - **The task panel stays open.** A finished or stopped task never closes the panel. Escape stops a run or stops listening and keeps the panel open. Task panels close only from their own Close button or the X.
 - **Solid panels.** The panel surface is now as solid as the bar, so text in windows behind never shows through.
 
+### Fixes in Stage 2.1 (from the first real Windows run)
+
+- **The cursor overlay now shows on screen.** The overlay window used to be shown only after its `ready-to-show` event. On Windows that event does not always arrive for a hidden transparent window, so the window stayed hidden through every action. Showing no longer waits for any window event: the first overlay event shows the window at once, sets topmost and click-through again, and events sent before the page loads are queued and sent when it is ready. The ring stays click-through, sits above other apps, and stays out of screen capture on Windows.
+- **A cold local model no longer looks broken.** The first request waits up to 3 minutes by default. While Gale waits, the bar shows `Loading model · 12s` with the seconds counting up. If a request times out, Gale retries it once (the bar shows `Loading model · retry · 8s`), then stops with one plain line.
+- **Image-capable models only.** The local model card lists every pulled model, but only models that can see images can be picked. Ollama's capability list decides when it is present; otherwise a short list of known image-capable model names is used. Any other model is greyed out and marked `Cannot see images · not usable for screen work`.
+- **Request timeout in settings.** Settings → Model has a `Request timeout` field in seconds (15 to 600, default 180).
+- **Smaller requests.** Gale sends one screen image, scaled to at most 1280 px wide, with a short instruction. The run panel shows the image size, for example `Image 1280 × 720 px · 96 KB`.
+
 ### Screens
 
 The overview above shows, in reading order: the welcome step of onboarding, the live view panel, a live task in motion, and the model settings. When no panel is open, the window collapses to a single 74 px glass pill.
@@ -57,8 +65,8 @@ npm test             # Unit tests for the action parser, config, provider and lo
 ```bash
 npm run build        # Typecheck (renderer, desktop, tests), build the renderer, compile Electron
 npm run start        # Build, then open the Electron window
-npm run dist:win      # On Windows: NSIS installer -> release/Gale-0.2.0-win-x64.exe
-npm run dist:win:zip  # Portable Windows zip -> release/Gale-0.2.0-win-x64.zip
+npm run dist:win      # On Windows: NSIS installer -> release/Gale-0.2.1-win-x64.exe
+npm run dist:win:zip  # Portable Windows zip -> release/Gale-0.2.1-win-x64.zip
 ```
 
 Other scripts:
@@ -79,14 +87,16 @@ Other scripts:
    - The screen button opens **What Gale sees** (whole screen or focused window). The sliders button opens **Settings**.
 3. **Stopping.** Press Esc or the Stop button in the bar or panel. Gale stops at once, hides the cursor overlay, and keeps the panel open with a plain line about what happened.
 4. **Model setup.** Open Settings. The Model card has two choices:
-   - **Local.** Gale looks for Ollama on `127.0.0.1:11434` by itself, lists the models you pulled, and you pick one. Requests stay on this PC.
-   - **Cloud.** Enter the base URL (for example `https://your-provider.example/v1`), the model name and your API key. Gale uses the standard `/chat/completions` request shape at that address. The key is stored only in the Gale config file on this PC and is sent only to that address. `Test connection` checks the endpoint and key.
+   - **Local.** Gale looks for Ollama on `127.0.0.1:11434` by itself, lists the models you pulled, and you pick one. Only models that can see images can be picked; the others are greyed out and marked `Cannot see images · not usable for screen work`. Requests stay on this PC.
+   - **Cloud.** Enter the base URL (for example `https://your-provider.example/v1`), the model name and your API key. Use a model that can see images: a text-only model cannot look at your screen. Gale uses the standard `/chat/completions` request shape at that address. The key is stored only in the Gale config file on this PC and is sent only to that address. `Test connection` checks the endpoint and key.
+   - **Request timeout.** How long Gale waits for one answer before it retries once. 15 to 600 seconds, default 180. A cold local model can take a few minutes on its first request.
    - **Use demo mode** removes the model choice and keeps the scripted demo working.
-5. **What you see while Gale acts.** Gale's own cursor is a separate click-through overlay: a soft amber ring with a short trail follows where Gale is about to act, a small ping shows a click, and an amber ring marks the target it points at. The overlay never blocks your mouse and is excluded from screen capture on Windows.
+5. **What you see while Gale acts.** Gale's own cursor is a separate click-through overlay: a soft amber ring with a short trail follows where Gale is about to act, a small ping shows a click, and an amber ring marks the target it points at. The overlay sits above other apps, never blocks your mouse, and is excluded from screen capture on Windows.
+6. **When the model is loading.** For the first request of a run, the bar shows `Thinking`, then `Loading model · 1s`, `Loading model · 2s` and so on while Gale waits. A timeout is retried once and shown as `Loading model · retry · Ns`; a second timeout stops the run with a plain line.
 
 ## The loop
 
-1. Gale takes one screenshot of the main display (up to 1280 px wide) and sends it with your request and a short history of the last actions to the chosen model.
+1. Gale takes one screenshot of the main display, scaled down to at most 1280 px wide, and sends it with a short instruction and a short history of the last actions to the chosen model. The run panel shows the image size. Each request waits up to the timeout in settings (3 minutes by default); a timeout is retried once.
 2. The model must answer with one JSON action: `click`, `double_click`, `type`, `key`, `scroll` or `done`. Coordinates are pixels in the screenshot it received, with an optional `box` for the target ring and a short `label` for the bar.
 3. Gale checks the reply. If it is not valid JSON or not a usable action, Gale asks the model once more. A second bad reply stops the run with: `Gale stopped: the model did not reply with a usable action.`
 4. Gale checks the active window. If it is a password or sign-in screen, a payment screen or a Windows system dialog, Gale asks you first: **Allow once** or **Stop**. Nothing moves on screen until you answer.
@@ -124,6 +134,8 @@ electron/preload.ts        Narrow contextBridge API exposed as window.gale
 electron/agent.ts          Wires the loop to capture, provider, input and overlay
 electron/control.ts        Windows input and foreground-window info through PowerShell + Win32
 electron/overlay.ts        Click-through overlay window over the primary display
+electron/lib/overlay.ts    Overlay show/queue logic (pure, tested)
+electron/lib/shot.ts       Screen image sizing and size report (pure, tested)
 electron/lib/actions.ts    Action parsing, plain-word text, safety rules (pure)
 electron/lib/config.ts     Config shape, key handling, public view (pure)
 electron/lib/provider.ts   Local model list, chat completions, endpoint check (pure)
@@ -141,7 +153,7 @@ scripts/                   Icon generator and screenshot capture
 - **Renderer:** React 19, TypeScript, Vite. Fonts (Instrument Sans and JetBrains Mono) are bundled, so Gale has no network dependency for its UI.
 - **Desktop:** Electron 39 with `contextIsolation: true`, `sandbox: true` and `nodeIntegration: false`. The renderer talks to the main process only through the small API in `preload.ts`. The model calls happen in the main process, so the page needs no network access and never sees the cloud key.
 - **Input:** each action runs a short PowerShell script that calls the Win32 input API (`SetCursorPos`, `SendInput`, `mouse_event`) after setting DPI awareness. There is no native add-on to compile. Typing uses Unicode input so any layout works.
-- **Overlay:** a separate transparent, focusable-off, click-through window over the primary display. On Windows it sets content protection so its ring never appears in the screenshots the model sees.
+- **Overlay:** a separate transparent, focusable-off, click-through window over the primary display. Showing it never waits for `ready-to-show`: the first event shows it, sets topmost and click-through again, and events sent before the page loads are queued until it is ready. On Windows it sets content protection so its ring never appears in the screenshots the model sees.
 - **Safety:** before an action, Gale reads the foreground window (title, process name, class) and checks it for system dialogs (including Windows common dialogs), password/sign-in screens and payment screens. A match pauses the loop until you choose **Allow once** or **Stop**.
 
 ### Privacy

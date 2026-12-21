@@ -1,7 +1,7 @@
 {
   "name": "gale",
   "productName": "Gale",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Gale is a calm, always-ready glass bar that sees your screen and acts on it with you.",
   "private": true,
   "author": {

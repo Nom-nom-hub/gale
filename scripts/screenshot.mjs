@@ -144,6 +144,12 @@ try {
     console.log(`shot ${name} · frame ${frame ? `${Math.round(frame.width)}×${Math.round(frame.height)}` : 'missing'}`);
   };
 
+  const shotOf = async (name) => {
+    await wait(450);
+    await page.screenshot({ path: path.join(outDir, name), fullPage: false });
+    console.log(`shot ${name}`);
+  };
+
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.evaluate(() => {
     window.localStorage.clear();
@@ -223,6 +229,17 @@ try {
   await page.locator('.model-option').first().waitFor({ state: 'visible', timeout: 5000 });
   await wait(500);
   await shot('10-settings-demo.png');
+  const unusable = page.locator('.model-option.is-unusable');
+  check((await unusable.count()) >= 1, 'a model that cannot see images is listed as unusable');
+  check(await unusable.first().isDisabled(), 'a model that cannot see images cannot be picked');
+  check(
+    /not usable for screen work/.test((await unusable.first().textContent()) ?? ''),
+    'an unusable model says in plain words why it cannot be used',
+  );
+  check(
+    (await page.locator('.model-option.is-picked').textContent())?.includes('not usable') !== true,
+    'the pre-picked local model can see images',
+  );
 
   // 11. Pick a local model and use it. The bar shows the model in use.
   await page.locator('.model-option', { hasText: 'qwen2.5vl:7b' }).click();
@@ -245,6 +262,14 @@ try {
   await wait(400);
   await shot('12-settings-cloud.png');
 
+  // Request timeout can be set in settings.
+  const timeoutInput = page.getByLabel('Request timeout in seconds');
+  check((await timeoutInput.inputValue()) === '180', 'request timeout starts at 180 seconds');
+  await timeoutInput.fill('240');
+  await page.getByRole('button', { name: 'Save timeout' }).click();
+  await page.locator('.model-message.is-ok', { hasText: '240 seconds' }).waitFor({ state: 'visible', timeout: 4000 });
+  check(true, 'request timeout can be changed and saved');
+
   // Back to the local model for the run shots.
   await page.getByRole('tab', { name: 'Local' }).click();
   await page.locator('.model-option').first().waitFor({ state: 'visible' });
@@ -261,26 +286,32 @@ try {
 
   // 13. Real run while acting (fed by the preview's fake loop).
   const input = page.getByRole('textbox', { name: 'Ask Gale or steer it mid-task' });
-  await input.click();
-  await input.fill('Send the draft reply in Mail');
+  await input.click({ timeout: 6000 });
+  await input.fill('Send the draft reply in Mail', { timeout: 6000 });
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Looking at your screen.' }).waitFor({ state: 'visible', timeout: 4000 });
   check((await page.locator('.bar').getAttribute('data-state')) === 'thinking', 'bar shows thinking');
-  await wait(950);
-  await page.locator('.state-chip__label', { hasText: 'Clicking Send' }).waitFor({ state: 'visible', timeout: 3000 });
+  // A slow model call shows "Loading model · Ns" with the seconds counting up.
+  await page.locator('.state-chip__label', { hasText: 'Loading model · 1s' }).waitFor({ state: 'visible', timeout: 4000 });
+  check((await page.locator('.bar').getAttribute('data-state')) === 'loading', 'bar shows the loading state');
+  await page.locator('.state-chip__label', { hasText: 'Loading model · 2s' }).waitFor({ state: 'visible', timeout: 4000 });
+  check(true, 'loading seconds count up in the bar');
+  await page.locator('.state-chip__label', { hasText: 'Clicking Send' }).waitFor({ state: 'visible', timeout: 6000 });
   check(
     (await page.locator('.bar__model-name').textContent()) === 'qwen2.5vl:7b',
     'bar shows the model in use while acting',
   );
+  const shotImage = (await page.locator('.prompt-strip__image').textContent()) ?? '';
+  check(/Image 1280 × 720 px/.test(shotImage), 'run panel shows the screen image size');
   // Let the first action settle, then shoot during the second action so the
   // frame shows the timeline filling in.
-  await page.locator('.state-chip__label', { hasText: 'Typing' }).waitFor({ state: 'visible', timeout: 4000 });
+  await page.locator('.state-chip__label', { hasText: 'Typing' }).waitFor({ state: 'visible', timeout: 6000 });
   await wait(420);
   await page.screenshot({ path: path.join(outDir, '13-run-acting.png'), fullPage: false });
   console.log('shot 13-run-acting.png');
 
   // 14. Run complete: the panel stays open until the user closes it.
-  await page.getByRole('heading', { name: 'All done.' }).waitFor({ state: 'visible', timeout: 8000 });
+  await page.getByRole('heading', { name: 'All done.' }).waitFor({ state: 'visible', timeout: 12000 });
   await wait(500);
   await shot('14-run-complete.png');
   await page.keyboard.press('Escape');
@@ -296,10 +327,10 @@ try {
   await page.reload({ waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await wait(700);
-  await input.click();
-  await input.fill('Pay the invoice in the shop');
+  await input.click({ timeout: 6000 });
+  await input.fill('Pay the invoice in the shop', { timeout: 6000 });
   await page.keyboard.press('Enter');
-  await page.getByRole('heading', { name: 'Gale needs your OK.' }).waitFor({ state: 'visible', timeout: 5000 });
+  await page.getByRole('heading', { name: 'Gale needs your OK.' }).waitFor({ state: 'visible', timeout: 10000 });
   await wait(450);
   await shot('15-run-confirm.png');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
