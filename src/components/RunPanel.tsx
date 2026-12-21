@@ -39,23 +39,26 @@ export function RunPanel({
   onConfirm,
 }: RunPanelProps) {
   const thinking = run.phase === 'thinking';
+  const loading = run.phase === 'loading';
   const acting = run.phase === 'acting';
   const confirming = run.phase === 'confirm';
-  const running = thinking || acting || confirming;
+  const running = thinking || loading || acting || confirming;
   const done = run.phase === 'done';
   const failed = run.phase === 'error';
 
-  const title = thinking
-    ? 'Looking at your screen.'
-    : acting
-      ? 'Gale is on it.'
-      : confirming
-        ? 'Gale needs your OK.'
-        : done
-          ? 'All done.'
-          : failed
-            ? 'Gale stopped.'
-            : 'Stopped. Over to you.';
+  const title = loading
+    ? 'Loading the model.'
+    : thinking
+      ? 'Looking at your screen.'
+      : acting
+        ? 'Gale is on it.'
+        : confirming
+          ? 'Gale needs your OK.'
+          : done
+            ? 'All done.'
+            : failed
+              ? 'Gale stopped.'
+              : 'Stopped. Over to you.';
 
   const eyebrow = running
     ? `Live task · ${modelKind(model)}`
@@ -65,15 +68,15 @@ export function RunPanel({
         ? 'Live task · stopped'
         : 'Live task · interrupted';
 
-  const tone = thinking || confirming ? 'iris' : done ? 'mint' : 'aqua';
+  const tone = thinking || loading || confirming ? 'iris' : done ? 'mint' : 'aqua';
   const progress =
     run.limit > 0 ? Math.min(100, Math.round((run.count / run.limit) * 100)) : 0;
   const visibleSteps = run.steps.slice(-4);
-  const thinkingItem = thinking || (confirming && run.steps.length === 0);
+  const thinkingItem = thinking || loading || (confirming && run.steps.length === 0);
 
   return (
     <section className="panel view-panel run-panel" aria-label="Gale live task">
-      <div className={`panel__glow ${done ? 'panel__glow--mint' : thinking || confirming ? 'panel__glow--iris' : 'panel__glow--aqua'}`} aria-hidden="true" />
+      <div className={`panel__glow ${done ? 'panel__glow--mint' : thinking || loading || confirming ? 'panel__glow--iris' : 'panel__glow--aqua'}`} aria-hidden="true" />
       <PanelHeader
         eyebrow={eyebrow}
         title={title}
@@ -106,6 +109,14 @@ export function RunPanel({
               <span>You asked</span>
               <p>“{prompt}”</p>
             </div>
+            {run.image && (
+              <span
+                className="prompt-strip__image"
+                title="The screen image sent with the request. Gale sends one image, at most 1280 px wide."
+              >
+                Image {run.image.width} × {run.image.height} px · {run.image.kb} KB
+              </span>
+            )}
             {(acting || confirming) && (
               <span className="prompt-strip__count">
                 Action {run.count} of {run.limit}
@@ -133,8 +144,12 @@ export function RunPanel({
                 </span>
                 <div className="timeline__copy">
                   <span className="timeline__kind">Think</span>
-                  <strong>Reading the screen</strong>
-                  <p>Sending it to {modelName(model)} for the next action.</p>
+                  <strong>{loading ? run.text : 'Reading the screen'}</strong>
+                  <p>
+                    {loading
+                      ? `Waiting for ${modelName(model)}. The first answer can take a few minutes while the model loads into memory. Gale retries once on a timeout.`
+                      : `Sending it to ${modelName(model)} for the next action.`}
+                  </p>
                 </div>
               </li>
             )}
@@ -219,13 +234,15 @@ export function RunPanel({
                 <span style={{ width: `${progress}%` }} />
               </div>
               <p className={`activity__note ${failed ? 'is-error' : ''}`}>
-                {thinking
-                  ? `Thinking with ${modelName(model)}. Esc or Stop ends the run at once.`
-                  : acting
-                    ? 'Gale is using your mouse and keyboard. Esc or Stop ends the run at once.'
-                    : done
-                      ? run.finalMessage ?? 'Done.'
-                      : run.finalMessage ?? 'Stopped before anything else changed. Your turn.'}
+                {loading
+                  ? `The first request to ${modelName(model)} can take a few minutes while it loads. Esc or Stop ends the run at once.`
+                  : thinking
+                    ? `Thinking with ${modelName(model)}. Esc or Stop ends the run at once.`
+                    : acting
+                      ? 'Gale is using your mouse and keyboard. Esc or Stop ends the run at once.'
+                      : done
+                        ? run.finalMessage ?? 'Done.'
+                        : run.finalMessage ?? 'Stopped before anything else changed. Your turn.'}
               </p>
             </>
           )}

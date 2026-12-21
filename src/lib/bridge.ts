@@ -4,6 +4,7 @@ import type {
   ConfigPatch,
   GaleBridge,
   GaleConfig,
+  LocalModelInfo,
   LocalModelsResult,
   ModelPatch,
   OverlayEvent,
@@ -17,7 +18,14 @@ import type {
 const CONFIG_KEY = 'gale.preview.config.v2';
 const PERMISSION_KEY = 'gale.preview.permissions.v1';
 
-const PREVIEW_LOCAL_MODELS = ['gemma3:12b', 'llama3.2-vision:11b', 'qwen2.5vl:7b'];
+const PREVIEW_LOCAL_MODELS: LocalModelInfo[] = [
+  { name: 'gemma3:12b', vision: true },
+  { name: 'llama3.2-vision:11b', vision: true },
+  { name: 'llama3.2:3b', vision: false },
+  { name: 'qwen2.5vl:7b', vision: true },
+];
+const PREVIEW_IMAGE = { width: 1280, height: 720, kb: 96 };
+const PREVIEW_DEFAULT_TIMEOUT_SEC = 180;
 
 function cleanBaseUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -36,11 +44,17 @@ function cleanBaseUrl(raw: unknown): string | null {
   }
 }
 
+function cleanTimeoutSec(raw: unknown): number {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return PREVIEW_DEFAULT_TIMEOUT_SEC;
+  return Math.min(600, Math.max(15, Math.round(value)));
+}
+
 function readLocalConfig(): GaleConfig {
   try {
     const raw = window.localStorage.getItem(CONFIG_KEY);
-    if (!raw) return { onboarded: false, model: { mode: 'demo' } };
-    const parsed = JSON.parse(raw) as { onboarded?: unknown; model?: Partial<PublicModelChoice> };
+    if (!raw) return { onboarded: false, model: { mode: 'demo' }, requestTimeoutSec: PREVIEW_DEFAULT_TIMEOUT_SEC };
+    const parsed = JSON.parse(raw) as { onboarded?: unknown; model?: Partial<PublicModelChoice>; requestTimeoutSec?: unknown };
     let model: PublicModelChoice = { mode: 'demo' };
     if (parsed.model?.mode === 'local' && typeof parsed.model.model === 'string' && parsed.model.model.trim()) {
       model = {
@@ -61,9 +75,9 @@ function readLocalConfig(): GaleConfig {
         hasKey: parsed.model.hasKey === true,
       };
     }
-    return { onboarded: parsed.onboarded === true, model };
+    return { onboarded: parsed.onboarded === true, model, requestTimeoutSec: cleanTimeoutSec(parsed.requestTimeoutSec) };
   } catch {
-    return { onboarded: false, model: { mode: 'demo' } };
+    return { onboarded: false, model: { mode: 'demo' }, requestTimeoutSec: PREVIEW_DEFAULT_TIMEOUT_SEC };
   }
 }
 
@@ -80,6 +94,8 @@ function mergePreviewConfig(current: GaleConfig, patch: ConfigPatch): GaleConfig
   const next: GaleConfig = {
     onboarded: typeof patch?.onboarded === 'boolean' ? patch.onboarded : current.onboarded,
     model: current.model,
+    requestTimeoutSec:
+      patch?.requestTimeoutSec === undefined ? current.requestTimeoutSec : cleanTimeoutSec(patch.requestTimeoutSec),
   };
   const model: ModelPatch | undefined = patch?.model;
   if (model && typeof model === 'object') {
@@ -159,7 +175,12 @@ const previewRun = (() => {
 
     void (async () => {
       emit({ phase: 'thinking', text: 'Thinking', count: 0, limit, steps: [], confirm: null });
-      if (!(await pause(900))) return;
+      if (!(await pause(600))) return;
+      // A cold local model counts the seconds while it loads.
+      emit({ phase: 'loading', text: 'Loading model · 1s', count: 0, limit, steps: [], confirm: null, image: PREVIEW_IMAGE });
+      if (!(await pause(850))) return;
+      emit({ phase: 'loading', text: 'Loading model · 2s', count: 0, limit, steps: [], confirm: null, image: PREVIEW_IMAGE });
+      if (!(await pause(850))) return;
       if (script) {
         emit({
           phase: 'confirm',
@@ -186,15 +207,15 @@ const previewRun = (() => {
       }
 
       steps.push({ index: 1, text: `Clicking ${sendLabel}`, state: 'active' });
-      emit({ phase: 'acting', text: `Clicking ${sendLabel}`, count: 1, limit, steps: steps.map((s) => ({ ...s })), confirm: null });
+      emit({ phase: 'acting', text: `Clicking ${sendLabel}`, count: 1, limit, steps: steps.map((s) => ({ ...s })), confirm: null, image: PREVIEW_IMAGE });
       if (!(await pause(1500))) return;
       steps[0].state = 'done';
       steps.push({ index: 2, text: 'Typing “Thanks, I will review the draft.”', state: 'active' });
-      emit({ phase: 'acting', text: 'Typing “Thanks, I will review the draft.”', count: 2, limit, steps: steps.map((s) => ({ ...s })), confirm: null });
+      emit({ phase: 'acting', text: 'Typing “Thanks, I will review the draft.”', count: 2, limit, steps: steps.map((s) => ({ ...s })), confirm: null, image: PREVIEW_IMAGE });
       if (!(await pause(1100))) return;
       steps[1].state = 'done';
       steps.push({ index: 3, text: 'Pressing Ctrl + S', state: 'active' });
-      emit({ phase: 'acting', text: 'Pressing Ctrl + S', count: 3, limit, steps: steps.map((s) => ({ ...s })), confirm: null });
+      emit({ phase: 'acting', text: 'Pressing Ctrl + S', count: 3, limit, steps: steps.map((s) => ({ ...s })), confirm: null, image: PREVIEW_IMAGE });
       if (!(await pause(900))) return;
       steps[2].state = 'done';
       emit({
@@ -206,6 +227,7 @@ const previewRun = (() => {
         finalMessage: 'Done. This was a preview run in the browser. No mouse or keyboard actions were sent.',
         confirm: null,
         code: 'done',
+        image: PREVIEW_IMAGE,
       });
     })();
 
@@ -242,7 +264,7 @@ const previewBridge: GaleBridge = {
     const current = readLocalConfig();
     return writeLocalConfig(mergePreviewConfig(current, patch ?? {}));
   },
-  getAppInfo: async () => ({ version: '0.2.0', platform: 'web', isPackaged: false }),
+  getAppInfo: async () => ({ version: '0.2.1', platform: 'web', isPackaged: false }),
   getPermission: async (kind) => readLocalPermissions()[kind] ?? 'not-determined',
   requestScreenAccess: async () => {
     await wait(450);
@@ -259,7 +281,7 @@ const previewBridge: GaleBridge = {
   discoverLocalModels: async (options): Promise<LocalModelsResult> => {
     await wait(420);
     const baseUrl = cleanBaseUrl(options?.baseUrl) ?? 'http://127.0.0.1:11434/v1';
-    return { found: true, models: [...PREVIEW_LOCAL_MODELS], baseUrl };
+    return { found: true, models: PREVIEW_LOCAL_MODELS.map((model) => ({ ...model })), baseUrl };
   },
   checkCloud: async (options): Promise<CheckResult> => {
     const baseUrl = cleanBaseUrl(options?.baseUrl);

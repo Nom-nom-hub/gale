@@ -6,7 +6,10 @@ type PublicConfig = {
     | { mode: 'demo' }
     | { mode: 'local'; baseUrl: string; model: string }
     | { mode: 'cloud'; baseUrl: string; model: string; hasKey: boolean };
+  requestTimeoutSec: number;
 };
+
+type LocalModelInfo = { name: string; vision: boolean };
 
 type PermissionState = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
 
@@ -49,7 +52,7 @@ contextBridge.exposeInMainWorld('gale', {
   } | null> => ipcRenderer.invoke('gale:get-capture-source', kind),
   discoverLocalModels: (options?: { baseUrl?: string }): Promise<{
     found: boolean;
-    models: string[];
+    models: LocalModelInfo[];
     baseUrl: string;
     error?: string;
   }> => ipcRenderer.invoke('gale:discover-local', options ?? {}),

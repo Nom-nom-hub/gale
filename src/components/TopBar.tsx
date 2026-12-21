@@ -25,7 +25,7 @@ type TopBarProps = {
 
 function placeholderFor(state: GaleState): string {
   if (state === 'listening') return 'Listening… speak, or type to steer';
-  if (state === 'thinking' || state === 'acting') return 'Type to steer Gale…';
+  if (state === 'thinking' || state === 'loading' || state === 'acting') return 'Type to steer Gale…';
   return 'Ask Gale to do something…';
 }
 
@@ -51,7 +51,7 @@ function StateGlyph({ state }: { state: GaleState }) {
       </span>
     );
   }
-  if (state === 'thinking') {
+  if (state === 'thinking' || state === 'loading') {
     return <span className="state-glyph state-glyph--spinner" aria-hidden="true" />;
   }
   if (state === 'acting') {
@@ -83,7 +83,17 @@ export function TopBar({
   onSettings,
 }: TopBarProps) {
   const placeholder = placeholderFor(state);
-  const actingText = state === 'acting' ? actionText || 'Acting' : state === 'thinking' ? 'Thinking' : state === 'listening' ? 'Listening' : 'Idle';
+  const actingText =
+    state === 'acting'
+      ? actionText || 'Acting'
+      : state === 'loading'
+        ? actionText || 'Loading model'
+        : state === 'thinking'
+          ? 'Thinking'
+          : state === 'listening'
+            ? 'Listening'
+            : 'Idle';
+  const busy = state === 'acting' || state === 'thinking' || state === 'loading';
 
   return (
     <header className="bar" data-state={state}>
@@ -98,14 +108,22 @@ export function TopBar({
       <span className="bar__divider" aria-hidden="true" />
 
       <div
-        className={`state-chip state-chip--${state} ${state === 'acting' || state === 'thinking' ? 'has-action' : ''}`}
+        className={`state-chip state-chip--${state} ${busy ? 'has-action' : ''}`}
         role="status"
         aria-live="polite"
-        title={state === 'acting' ? `Acting: ${actingText}` : state === 'thinking' ? 'Thinking' : undefined}
+        title={
+          state === 'acting'
+            ? `Acting: ${actingText}`
+            : state === 'loading'
+              ? `Loading the model: ${actingText}`
+              : state === 'thinking'
+                ? 'Thinking'
+                : undefined
+        }
       >
         <StateGlyph state={state} />
         <span className="state-chip__label">{actingText}</span>
-        {(state === 'acting' || state === 'thinking') && actTotal > 0 && (
+        {busy && actTotal > 0 && (
           <span className="state-chip__meta" aria-label={`Action ${actCount} of ${actTotal}`}>
             {actCount}/{actTotal}
           </span>
