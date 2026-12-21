@@ -37,8 +37,8 @@ async function makeOverview() {
   const cells = [
     { file: '01-onboarding-welcome.png', label: '01  Onboarding' },
     { file: '05-live-view.png', label: '02  Live view' },
-    { file: '06-demo-acting.png', label: '03  Demo task in motion' },
-    { file: '08-listening.png', label: '04  Listening' },
+    { file: '13-run-acting.png', label: '03  Live task in motion' },
+    { file: '11-settings-local.png', label: '04  Model settings' },
   ];
   const cellW = 720;
   const cellH = 500;
@@ -58,7 +58,7 @@ async function makeOverview() {
     const x = pad + col * (cellW + gap);
     const y = pad + row * (cellH + caption + gap);
     const source = path.join(outDir, cell.file);
-    if (!fs.existsSync(source)) return;
+    if (!fs.existsSync(source)) continue;
 
     composites.push({
       input: await sharp(source).resize(cellW, cellH, { fit: 'cover' }).png().toBuffer(),
@@ -97,6 +97,15 @@ server.stderr.on('data', (chunk) => (serverLog += chunk.toString()));
 
 const issues = [];
 let browser;
+
+function check(condition, message) {
+  if (!condition) {
+    issues.push(`check: ${message}`);
+    console.error('CHECK FAILED:', message);
+  } else {
+    console.log('check ok:', message);
+  }
+}
 
 try {
   await waitForServer(BASE);
@@ -180,25 +189,135 @@ try {
   await wait(5000);
   await shot('06-demo-acting.png');
 
-  // 7. Demo complete
+  // 7. Demo complete. The panel must stay open after the demo finishes.
   await page.getByRole('heading', { name: 'Ready for your review.' }).waitFor({ state: 'visible', timeout: 8000 });
   await wait(550);
   await shot('07-demo-complete.png');
+  check(await page.locator('.panel[aria-label="Gale demo task"]').isVisible(), 'demo panel stays open after completion');
+  await page.keyboard.press('Escape');
+  await wait(500);
+  check(
+    await page.locator('.panel[aria-label="Gale demo task"]').isVisible(),
+    'Escape after completion does not close the demo panel',
+  );
+  check((await page.locator('.bar').getAttribute('data-state')) === 'idle', 'bar is idle after the demo finishes');
+
+  // Close the demo panel with its own Close button.
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await wait(400);
+  check((await page.locator('.panel').count()) === 0, 'Close button closes the demo panel');
 
   // 8. Listening state with the compact bar
   await page.getByRole('button', { name: 'Start listening' }).click();
   await wait(650);
   await shot('08-listening.png');
-  await page.getByRole('button', { name: 'Stop listening' }).click();
+  await page.keyboard.press('Escape');
+  await wait(450);
   await page.locator('.bar__wordmark').click();
   await wait(650);
   await shot('09-idle.png');
 
-  // 10. Settings
+  // 10. Settings with no model set: the local card finds Ollama and lists pulled models.
   await page.getByRole('button', { name: 'Open Gale settings' }).click();
   await page.getByRole('heading', { name: 'Settings' }).waitFor({ state: 'visible' });
+  await page.locator('.model-option').first().waitFor({ state: 'visible', timeout: 5000 });
   await wait(500);
-  await shot('10-settings.png');
+  await shot('10-settings-demo.png');
+
+  // 11. Pick a local model and use it. The bar shows the model in use.
+  await page.locator('.model-option', { hasText: 'qwen2.5vl:7b' }).click();
+  await page.getByRole('button', { name: 'Use this model' }).click();
+  await page.locator('.model-message.is-ok').waitFor({ state: 'visible', timeout: 4000 });
+  await wait(450);
+  await shot('11-settings-local.png');
+  check(
+    (await page.locator('.bar__model-name').textContent()) === 'qwen2.5vl:7b',
+    'bar shows the chosen local model',
+  );
+
+  // 12. Cloud tab: base URL, model and key.
+  await page.getByRole('tab', { name: 'Cloud' }).click();
+  await page.getByRole('textbox', { name: 'Base URL', exact: true }).fill('https://your-provider.example/v1');
+  await page.getByRole('textbox', { name: 'Model', exact: true }).fill('vision-pro');
+  await page.locator('.model-field input[type="password"]').fill('sk-demo-key-not-saved');
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await page.locator('.model-message.is-ok').waitFor({ state: 'visible', timeout: 5000 });
+  await wait(400);
+  await shot('12-settings-cloud.png');
+
+  // Back to the local model for the run shots.
+  await page.getByRole('tab', { name: 'Local' }).click();
+  await page.locator('.model-option').first().waitFor({ state: 'visible' });
+  await page.locator('.model-option', { hasText: 'qwen2.5vl:7b' }).click();
+  await page.getByRole('button', { name: 'Use this model' }).click();
+  await page.locator('.model-message.is-ok').waitFor({ state: 'visible', timeout: 4000 });
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await wait(400);
+
+  // A fresh page keeps the run shots crisp (no stale layers from earlier screenshots).
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+  await wait(700);
+
+  // 13. Real run while acting (fed by the preview's fake loop).
+  const input = page.getByRole('textbox', { name: 'Ask Gale or steer it mid-task' });
+  await input.click();
+  await input.fill('Send the draft reply in Mail');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Looking at your screen.' }).waitFor({ state: 'visible', timeout: 4000 });
+  check((await page.locator('.bar').getAttribute('data-state')) === 'thinking', 'bar shows thinking');
+  await wait(950);
+  await page.locator('.state-chip__label', { hasText: 'Clicking Send' }).waitFor({ state: 'visible', timeout: 3000 });
+  check(
+    (await page.locator('.bar__model-name').textContent()) === 'qwen2.5vl:7b',
+    'bar shows the model in use while acting',
+  );
+  // Let the first action settle, then shoot during the second action so the
+  // frame shows the timeline filling in.
+  await page.locator('.state-chip__label', { hasText: 'Typing' }).waitFor({ state: 'visible', timeout: 4000 });
+  await wait(420);
+  await page.screenshot({ path: path.join(outDir, '13-run-acting.png'), fullPage: false });
+  console.log('shot 13-run-acting.png');
+
+  // 14. Run complete: the panel stays open until the user closes it.
+  await page.getByRole('heading', { name: 'All done.' }).waitFor({ state: 'visible', timeout: 8000 });
+  await wait(500);
+  await shot('14-run-complete.png');
+  await page.keyboard.press('Escape');
+  await wait(450);
+  check(
+    await page.locator('.panel[aria-label="Gale live task"]').isVisible(),
+    'run panel stays open after completion and on Escape',
+  );
+
+  // 15. Confirmation before acting on a payment screen.
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await wait(300);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+  await wait(700);
+  await input.click();
+  await input.fill('Pay the invoice in the shop');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Gale needs your OK.' }).waitFor({ state: 'visible', timeout: 5000 });
+  await wait(450);
+  await shot('15-run-confirm.png');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('heading', { name: 'Stopped. Over to you.' }).waitFor({ state: 'visible', timeout: 4000 });
+  await wait(400);
+  check(
+    await page.locator('.panel[aria-label="Gale live task"]').isVisible(),
+    'stopping a run keeps the panel open',
+  );
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await wait(400);
+
+  // 16. Gale's own cursor overlay, shown over the sample desktop for review.
+  await page.goto(`${BASE}?overlay=1&backdrop=1`, { waitUntil: 'networkidle' });
+  await page.evaluate(() => document.fonts.ready);
+  await wait(900);
+  await page.screenshot({ path: path.join(outDir, '16-overlay.png'), fullPage: false });
+  console.log('shot 16-overlay.png');
 
   const sizes = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -211,15 +330,19 @@ try {
   await makeOverview();
 
   if (issues.length > 0) {
-    console.error('BROWSER ISSUES:');
+    console.error('ISSUES:');
     for (const issue of issues) console.error(' -', issue);
     process.exitCode = 1;
   } else {
-    console.log('No console or page errors.');
+    console.log('No console, page or layout errors.');
   }
 } catch (error) {
   console.error('Screenshot run failed:', error);
   if (serverLog.trim()) console.error('Preview server log:\n' + serverLog);
+  if (issues.length > 0) {
+    console.error('ISSUES:');
+    for (const issue of issues) console.error(' -', issue);
+  }
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close().catch(() => undefined);
