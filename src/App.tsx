@@ -131,7 +131,7 @@ export default function App() {
     const reportHeight = () => {
       const height = Math.ceil(element.getBoundingClientRect().height);
       // Ignore collapsed measurements so the window never snaps shut by mistake.
-      if (height >= 100) bridge.setWindowHeight(height);
+      if (height >= 80) bridge.setWindowHeight(height);
     };
 
     reportHeight();
@@ -252,11 +252,18 @@ export default function App() {
     if (runActive) agent.stop();
   }, [agent, demoActive, runActive, stopTask]);
 
+  // On the desktop the bar alone shows a task. The big panel opens only when the
+  // user clicks the state chip, so Gale stays small and never hides the screen it
+  // is working on. The browser preview keeps opening the panel by itself.
   const startDemo = useCallback(() => {
     setListening(false);
     if (runActive) agent.stop();
     runTask(DEMO_PROMPT);
-    setPanel('demo');
+    if (isDesktop) {
+      setPanel((current) => (current === 'settings' || current === 'preview' ? current : null));
+    } else {
+      setPanel('demo');
+    }
   }, [agent, runActive, runTask]);
 
   const startRealRun = useCallback(
@@ -266,12 +273,16 @@ export default function App() {
       if (demoActive) stopTask();
       if (runActive) agent.stop();
       setRunPrompt(prompt);
-      setPanel('run');
+      if (isDesktop) {
+        setPanel((current) => (current === 'settings' || current === 'preview' ? current : null));
+      } else {
+        setPanel('run');
+      }
       const result = await agent.start(prompt);
       if (result.ok) return;
       if (result.error === 'no-model') {
         runTask(prompt);
-        setPanel('demo');
+        if (!isDesktop) setPanel('demo');
         return;
       }
       agent.fail(
@@ -381,6 +392,19 @@ export default function App() {
     setPanel(null);
   }, []);
 
+  const canShowTask = runPrompt.trim().length > 0 || agent.run.phase !== 'idle' || task.status !== 'idle';
+
+  /** The state chip opens the task panel on request. It never opens by itself on the desktop. */
+  const handleShowTask = useCallback(() => {
+    if (runPrompt.trim().length > 0 || agent.run.phase !== 'idle') {
+      setPanel((current) => (current === 'run' ? null : 'run'));
+      return;
+    }
+    if (task.status !== 'idle') {
+      setPanel((current) => (current === 'demo' ? null : 'demo'));
+    }
+  }, [agent.run.phase, runPrompt, task.status]);
+
   const handleRetryCapture = useCallback(() => {
     setScreenError(null);
     capture.stop();
@@ -467,6 +491,8 @@ export default function App() {
             actCount={actCount}
             actTotal={actTotal}
             model={config.model}
+            canShowTask={canShowTask}
+            onShowTask={handleShowTask}
             onInputChange={handleInputChange}
             onSubmit={handleSubmit}
             onDemo={handleDemo}

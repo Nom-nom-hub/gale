@@ -14,6 +14,8 @@ type TopBarProps = {
   actCount: number;
   actTotal: number;
   model: PublicModelChoice;
+  canShowTask: boolean;
+  onShowTask: () => void;
   onInputChange: (value: string) => void;
   onSubmit: () => void;
   onDemo: () => void;
@@ -74,6 +76,8 @@ export function TopBar({
   actCount,
   actTotal,
   model,
+  canShowTask,
+  onShowTask,
   onInputChange,
   onSubmit,
   onDemo,
@@ -107,28 +111,33 @@ export function TopBar({
 
       <span className="bar__divider" aria-hidden="true" />
 
-      <div
+      <button
+        type="button"
         className={`state-chip state-chip--${state} ${busy ? 'has-action' : ''}`}
-        role="status"
-        aria-live="polite"
+        disabled={!canShowTask}
+        onClick={onShowTask}
         title={
-          state === 'acting'
-            ? `Acting: ${actingText}`
-            : state === 'loading'
-              ? `Loading the model: ${actingText}`
-              : state === 'thinking'
-                ? 'Thinking'
-                : undefined
+          canShowTask
+            ? `${busy ? `${actingText}. ` : ''}Open or close the task panel`
+            : state === 'acting'
+              ? `Acting: ${actingText}`
+              : state === 'loading'
+                ? `Loading the model: ${actingText}`
+                : state === 'thinking'
+                  ? 'Thinking'
+                  : undefined
         }
       >
         <StateGlyph state={state} />
-        <span className="state-chip__label">{actingText}</span>
+        <span className="state-chip__label" role="status" aria-live="polite">
+          {actingText}
+        </span>
         {busy && actTotal > 0 && (
           <span className="state-chip__meta" aria-label={`Action ${actCount} of ${actTotal}`}>
             {actCount}/{actTotal}
           </span>
         )}
-      </div>
+      </button>
 
       <form
         className={`bar__ask ${state === 'listening' ? 'is-listening' : ''}`}
