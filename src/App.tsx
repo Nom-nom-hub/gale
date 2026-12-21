@@ -3,13 +3,25 @@ import { DemoPanel } from './components/DemoPanel';
 import { DesktopBackdrop } from './components/DesktopBackdrop';
 import { Onboarding } from './components/Onboarding';
 import { PreviewPanel } from './components/PreviewPanel';
+import { RunPanel } from './components/RunPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { TopBar } from './components/TopBar';
+import { useAgentRun } from './hooks/useAgentRun';
 import { useScreenCapture } from './hooks/useScreenCapture';
 import { useTaskRunner } from './hooks/useTaskRunner';
 import { bridge, isDesktop } from './lib/bridge';
 import { DEMO_PROMPT, SCRIPT_STEPS } from './lib/script';
-import type { AppInfo, GaleState, PanelKind, PermissionState } from './types';
+import type {
+  AppInfo,
+  CaptureKind,
+  CheckResult,
+  GaleConfig,
+  GaleState,
+  LocalModelsResult,
+  ModelPatch,
+  PanelKind,
+  PermissionState,
+} from './types';
 
 const TOTAL_ACT_STEPS = SCRIPT_STEPS.filter((step) => step.phase === 'act').length;
 
@@ -32,6 +44,8 @@ export default function App() {
   const [onboardStep, setOnboardStep] = useState(0);
   const [listening, setListening] = useState(false);
   const [input, setInput] = useState('');
+  const [config, setConfig] = useState<GaleConfig>(bridge.initialConfig);
+  const [runPrompt, setRunPrompt] = useState('');
 
   const [screenPermission, setScreenPermission] = useState<PermissionState>('not-determined');
   const [micPermission, setMicPermission] = useState<PermissionState>('not-determined');
@@ -41,29 +55,33 @@ export default function App() {
   const [micError, setMicError] = useState<string | null>(null);
 
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: '0.1.0',
+    version: '0.2.0',
     platform: isDesktop ? 'desktop' : 'web',
     isPackaged: false,
   });
 
   const { task, run: runTask, stop: stopTask } = useTaskRunner();
+  const agent = useAgentRun();
   const capture = useScreenCapture();
 
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const taskRunning = task.status === 'thinking' || task.status === 'acting';
+  const demoActive = task.status === 'thinking' || task.status === 'acting';
+  const runActive = agent.active;
+  const taskRunning = demoActive || runActive;
   const galeState: GaleState = listening
     ? 'listening'
-    : task.status === 'thinking'
+    : task.status === 'thinking' || (runActive && agent.run.phase === 'thinking')
       ? 'thinking'
-      : task.status === 'acting'
+      : task.status === 'acting' || (runActive && (agent.run.phase === 'acting' || agent.run.phase === 'confirm'))
         ? 'acting'
         : 'idle';
 
   const captureWanted =
     panel === 'preview' ||
     panel === 'demo' ||
+    panel === 'run' ||
     (panel === 'onboarding' && onboardStep === 1 && screenPermission === 'granted');
 
   // Read app details and existing OS permissions once on start.
@@ -74,6 +92,13 @@ export default function App() {
       .getAppInfo()
       .then((info) => {
         if (!cancelled) setAppInfo(info);
+      })
+      .catch(() => undefined);
+
+    void bridge
+      .getConfig()
+      .then((next) => {
+        if (!cancelled) setConfig(next);
       })
       .catch(() => undefined);
 
@@ -103,7 +128,8 @@ export default function App() {
 
     const reportHeight = () => {
       const height = Math.ceil(element.getBoundingClientRect().height);
-      if (height > 0) bridge.setWindowHeight(height);
+      // Ignore collapsed measurements so the window never snaps shut by mistake.
+      if (height >= 100) bridge.setWindowHeight(height);
     };
 
     reportHeight();
@@ -128,7 +154,10 @@ export default function App() {
   }, [captureWanted, capture.start, capture.stop]);
 
   const markOnboarded = useCallback(() => {
-    void bridge.setConfig({ onboarded: true }).catch(() => undefined);
+    void bridge
+      .setConfig({ onboarded: true })
+      .then((next) => setConfig(next))
+      .catch(() => undefined);
   }, []);
 
   const handleAllowScreen = useCallback(async () => {
@@ -193,26 +222,76 @@ export default function App() {
     window.setTimeout(() => inputRef.current?.focus(), 30);
   }, []);
 
+  const saveModel = useCallback(async (patch: ModelPatch): Promise<GaleConfig> => {
+    const next = await bridge.setConfig({ model: patch });
+    setConfig(next);
+    return next;
+  }, []);
+
+  const discoverLocal = useCallback(
+    (baseUrl?: string): Promise<LocalModelsResult> => bridge.discoverLocalModels(baseUrl ? { baseUrl } : undefined),
+    [],
+  );
+
+  const checkCloud = useCallback(
+    (options: { baseUrl?: string; apiKey?: string }): Promise<CheckResult> => bridge.checkCloud(options),
+    [],
+  );
+
+  /** Stops any running task and keeps the panel open, so the user sees where it stopped. */
+  const stopAll = useCallback(() => {
+    if (demoActive) stopTask();
+    if (runActive) agent.stop();
+  }, [agent, demoActive, runActive, stopTask]);
+
+  const startDemo = useCallback(() => {
+    setListening(false);
+    if (runActive) agent.stop();
+    runTask(DEMO_PROMPT);
+    setPanel('demo');
+  }, [agent, runActive, runTask]);
+
+  const startRealRun = useCallback(
+    async (rawPrompt: string) => {
+      const prompt = rawPrompt.trim();
+      if (!prompt) return;
+      if (demoActive) stopTask();
+      if (runActive) agent.stop();
+      setRunPrompt(prompt);
+      setPanel('run');
+      const result = await agent.start(prompt);
+      if (result.ok) return;
+      if (result.error === 'no-model') {
+        runTask(prompt);
+        setPanel('demo');
+        return;
+      }
+      agent.fail(
+        result.message ??
+          (result.error === 'busy'
+            ? 'Gale is already busy with another run. Stop it first.'
+            : 'Gale could not start this run on this PC.'),
+      );
+    },
+    [agent, demoActive, runActive, runTask, stopTask],
+  );
+
   const handleFinishOnboarding = useCallback(
     (action?: 'demo') => {
       markOnboarded();
       if (action === 'demo') {
-        setListening(false);
-        runTask(DEMO_PROMPT);
-        setPanel('demo');
+        startDemo();
       } else {
         setPanel(null);
       }
     },
-    [markOnboarded, runTask],
+    [markOnboarded, startDemo],
   );
 
   const handleDemo = useCallback(() => {
     if (panel === 'onboarding') markOnboarded();
-    setListening(false);
-    runTask(DEMO_PROMPT);
-    setPanel('demo');
-  }, [markOnboarded, panel, runTask]);
+    startDemo();
+  }, [markOnboarded, panel, startDemo]);
 
   const handlePreview = useCallback(() => {
     if (panel === 'preview') {
@@ -233,9 +312,14 @@ export default function App() {
   }, [markOnboarded, panel]);
 
   const handleMic = useCallback(() => {
-    if (galeState === 'listening') {
+    if (listening) {
       setListening(false);
       focusInput();
+      return;
+    }
+
+    if (taskRunning) {
+      stopAll();
       return;
     }
 
@@ -244,12 +328,9 @@ export default function App() {
       setPanel(null);
     }
 
-    if (taskRunning) stopTask();
-    if (panel === 'demo') setPanel(null);
-
     setListening(true);
     focusInput();
-  }, [focusInput, galeState, markOnboarded, panel, stopTask, taskRunning]);
+  }, [focusInput, listening, markOnboarded, panel, stopAll, taskRunning]);
 
   const handleInputChange = useCallback(
     (value: string) => {
@@ -266,21 +347,27 @@ export default function App() {
     if (panel === 'onboarding') markOnboarded();
     setInput('');
     setListening(false);
+    if (config.model.mode !== 'demo') {
+      void startRealRun(prompt);
+      return;
+    }
+    if (runActive) agent.stop();
     runTask(prompt);
     setPanel('demo');
-  }, [input, markOnboarded, panel, runTask]);
+  }, [agent, config.model.mode, input, markOnboarded, panel, runActive, runTask, startRealRun]);
 
-  const handleInterrupt = useCallback(() => {
-    stopTask();
-    setListening(true);
-    setPanel(null);
-    focusInput();
-  }, [focusInput, stopTask]);
+  const handleStop = useCallback(() => {
+    stopAll();
+  }, [stopAll]);
 
   const handleRunAgain = useCallback(() => {
     setListening(false);
     runTask(task.prompt || DEMO_PROMPT);
   }, [runTask, task.prompt]);
+
+  const handleLiveRunAgain = useCallback(() => {
+    if (runPrompt.trim()) void startRealRun(runPrompt);
+  }, [runPrompt, startRealRun]);
 
   const handleClosePanel = useCallback(() => {
     setPanel(null);
@@ -292,6 +379,20 @@ export default function App() {
     void capture.start();
   }, [capture]);
 
+  const handleKind = useCallback(
+    (kind: CaptureKind) => {
+      capture.setKind(kind);
+    },
+    [capture],
+  );
+
+  const handleConfirm = useCallback(
+    (id: string, allow: boolean) => {
+      agent.confirm(id, allow);
+    },
+    [agent],
+  );
+
   const handleReplayOnboarding = useCallback(() => {
     setOnboardStep(0);
     setScreenError(null);
@@ -299,16 +400,21 @@ export default function App() {
     setPanel('onboarding');
   }, []);
 
-  // Escape steps back: stop listening, close a panel, or go back one setup step.
+  // Escape is the safe stop. It stops listening or a run at once and keeps the
+  // task panel open. Task panels close only from their own Close controls.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
 
-      if (galeState === 'listening') {
+      if (listening) {
         setListening(false);
         return;
       }
-      if (panel && panel !== 'onboarding') {
+      if (taskRunning) {
+        stopAll();
+        return;
+      }
+      if (panel === 'preview' || panel === 'settings') {
         setPanel(null);
         return;
       }
@@ -319,9 +425,23 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [galeState, onboardStep, panel]);
+  }, [listening, onboardStep, panel, stopAll, taskRunning]);
 
-  const activeActStep = task.status === 'acting' && task.stepIndex >= 1 ? task.stepIndex : 0;
+  const demoStep = task.stepIndex >= 0 && task.stepIndex < SCRIPT_STEPS.length ? SCRIPT_STEPS[task.stepIndex] : null;
+  const demoActNumber =
+    task.status === 'acting' && task.stepIndex >= 1
+      ? SCRIPT_STEPS.slice(0, task.stepIndex + 1).filter((step) => step.phase === 'act').length
+      : 0;
+
+  const actionText = runActive
+    ? agent.run.phase === 'confirm'
+      ? agent.run.confirm?.actionText ?? agent.run.text
+      : agent.run.text
+    : demoActive && task.status === 'acting'
+      ? demoStep?.cursorLabel ?? demoStep?.title ?? null
+      : null;
+  const actCount = runActive ? agent.run.count : demoActive && task.status === 'acting' ? demoActNumber : 0;
+  const actTotal = runActive ? agent.run.limit : demoActive ? TOTAL_ACT_STEPS : 0;
 
   return (
     <>
@@ -335,11 +455,14 @@ export default function App() {
             input={input}
             inputRef={inputRef}
             taskRunning={taskRunning}
-            actStep={activeActStep}
-            totalActSteps={TOTAL_ACT_STEPS}
+            actionText={actionText}
+            actCount={actCount}
+            actTotal={actTotal}
+            model={config.model}
             onInputChange={handleInputChange}
             onSubmit={handleSubmit}
             onDemo={handleDemo}
+            onStop={handleStop}
             onMic={handleMic}
             onPreview={handlePreview}
             onSettings={handleSettings}
@@ -365,6 +488,7 @@ export default function App() {
           {panel === 'preview' && (
             <PreviewPanel
               capture={capture}
+              onKind={handleKind}
               onRetry={handleRetryCapture}
               onDemo={handleDemo}
               onClose={handleClosePanel}
@@ -376,9 +500,23 @@ export default function App() {
               task={task}
               capture={capture}
               onRetry={handleRetryCapture}
-              onInterrupt={handleInterrupt}
+              onInterrupt={handleStop}
               onRunAgain={handleRunAgain}
               onClose={handleClosePanel}
+            />
+          )}
+
+          {panel === 'run' && (
+            <RunPanel
+              run={agent.run}
+              prompt={runPrompt}
+              model={config.model}
+              capture={capture}
+              onRetry={handleRetryCapture}
+              onStop={handleStop}
+              onRunAgain={handleLiveRunAgain}
+              onClose={handleClosePanel}
+              onConfirm={handleConfirm}
             />
           )}
 
@@ -386,6 +524,10 @@ export default function App() {
             <SettingsPanel
               appInfo={appInfo}
               isDesktop={isDesktop}
+              config={config}
+              onSaveModel={saveModel}
+              onDiscoverLocal={discoverLocal}
+              onCheckCloud={checkCloud}
               onReplayOnboarding={handleReplayOnboarding}
               onClose={handleClosePanel}
               onQuit={() => bridge.closeWindow()}
