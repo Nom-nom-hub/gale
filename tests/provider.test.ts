@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chatCompletion, checkCloud, listLocalModels, ProviderError } from '../electron/lib/provider.ts';
+import {
+  chatCompletion,
+  checkCloud,
+  DEFAULT_CHAT_TIMEOUT_MS,
+  listLocalModels,
+  modelSeesImages,
+  ProviderError,
+} from '../electron/lib/provider.ts';
 
 type Handler = (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void;
 
@@ -26,23 +33,78 @@ function json(res: http.ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
-test('listLocalModels reads the pulled models from /api/tags', async () => {
+test('listLocalModels reads the pulled models from /api/tags and marks which can see images', async () => {
   let seenPath = '';
   await withServer(
     (req, _body, res) => {
       seenPath = req.url ?? '';
-      json(res, 200, { models: [{ name: 'qwen2.5vl:7b' }, { name: 'gemma3:12b' }, { model: 'llava:13b' }, { name: '' }] });
+      json(res, 200, {
+        models: [
+          { name: 'qwen2.5vl:7b' },
+          { name: 'gemma3:12b' },
+          { model: 'llava:13b' },
+          { name: 'llama3.2:3b' },
+          { name: 'qwen2.5:7b' },
+          { name: '' },
+        ],
+      });
     },
     async (base) => {
       const result = await listLocalModels({ baseUrl: `${base}/v1`, tagsUrl: `${base}/api/tags` });
       assert.equal(seenPath, '/api/tags');
       assert.deepEqual(result, {
         found: true,
-        models: ['gemma3:12b', 'llava:13b', 'qwen2.5vl:7b'],
+        models: [
+          { name: 'gemma3:12b', vision: true },
+          { name: 'llama3.2:3b', vision: false },
+          { name: 'llava:13b', vision: true },
+          { name: 'qwen2.5:7b', vision: false },
+          { name: 'qwen2.5vl:7b', vision: true },
+        ],
         baseUrl: `${base}/v1`,
       });
     },
   );
+});
+
+test('the local service capability list decides whether a model can see images', async () => {
+  await withServer(
+    (_req, _body, res) =>
+      json(res, 200, {
+        models: [
+          { name: 'my-text-model:latest', capabilities: ['completion', 'tools'] },
+          { name: 'my-screen-model:latest', capabilities: ['completion', 'vision'] },
+          // Capabilities win over the name: a vision-sounding name without the capability is not usable.
+          { name: 'gemma3:12b', capabilities: ['completion'] },
+          { name: 'custom-vl:7b', capabilities: ['vision'] },
+        ],
+      }),
+    async (base) => {
+      const result = await listLocalModels({ baseUrl: `${base}/v1`, tagsUrl: `${base}/api/tags` });
+      assert.deepEqual(result.models, [
+        { name: 'custom-vl:7b', vision: true },
+        { name: 'gemma3:12b', vision: false },
+        { name: 'my-screen-model:latest', vision: true },
+        { name: 'my-text-model:latest', vision: false },
+      ]);
+    },
+  );
+});
+
+test('modelSeesImages uses known image-capable names when no list is given', () => {
+  for (const name of ['qwen2.5vl:7b', 'gemma3:12b', 'llava:13b', 'llama3.2-vision:11b', 'moondream:latest', 'minicpm-v:8b', 'pixtral:12b']) {
+    assert.equal(modelSeesImages(name), true, `expected ${name} to see images`);
+  }
+  for (const name of ['llama3.2:3b', 'qwen2.5:7b', 'mistral:7b', 'phi4:14b', 'deepseek-r1:8b', 'gemma2:9b', 'nomic-embed-text:latest']) {
+    assert.equal(modelSeesImages(name), false, `expected ${name} to be unusable for screen work`);
+  }
+  assert.equal(modelSeesImages('anything', ['completion', 'vision']), true);
+  assert.equal(modelSeesImages('gemma3:12b', []), false);
+  assert.equal(modelSeesImages('anything', 'vision'), false); // not a list: fall back to the name
+});
+
+test('the default chat timeout is 3 minutes for cold local model loads', () => {
+  assert.equal(DEFAULT_CHAT_TIMEOUT_MS, 180_000);
 });
 
 test('listLocalModels reports a missing local service in plain words', async () => {

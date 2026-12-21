@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runLoop } from '../electron/lib/loop.ts';
 import type { LoopDeps, LoopOverlay, RunUpdate, ScreenShot } from '../electron/lib/loop.ts';
 import type { GaleAction, WindowContext } from '../electron/lib/actions.ts';
+import { ProviderError } from '../electron/lib/provider.ts';
 import type { ChatMessage } from '../electron/lib/provider.ts';
 
 const shot: ScreenShot = { dataUrl: 'data:image/jpeg;base64,AAAA', width: 1280, height: 720 };
@@ -25,6 +26,8 @@ function harness(options: {
   limits?: { maxActions?: number; maxMs?: number };
   abortDuringExecute?: boolean;
   failModel?: boolean;
+  /** How many leading model calls throw a timeout error. */
+  timeoutTimes?: number;
   failExecute?: boolean;
   hangConfirm?: boolean;
   controller?: AbortController;
@@ -36,6 +39,7 @@ function harness(options: {
   const overlayCalls: string[] = [];
   const controller = options.controller ?? new AbortController();
   const replies = [...options.replies];
+  let timeoutsLeft = options.timeoutTimes ?? 0;
   let clock = 0;
 
   const overlay: LoopOverlay = {
@@ -65,6 +69,10 @@ function harness(options: {
       callModel: async ({ messages }) => {
         modelCalls.push(messages);
         if (options.failModel) throw new Error('The model endpoint refused the key.');
+        if (timeoutsLeft > 0) {
+          timeoutsLeft -= 1;
+          throw new ProviderError('timeout', 'The model endpoint took too long to answer.');
+        }
         const next = replies.shift();
         if (next === undefined) throw new Error('Test ran out of scripted replies.');
         return next;
@@ -291,6 +299,125 @@ test('space and scroll show the pointer and keep the count right', async () => {
   assert.equal(h.overlayCalls[0], 'pointer:300,400:');
   assert.equal(h.overlayCalls[1], 'target:none');
   assert.equal(h.overlayCalls.some((call) => call.startsWith('click:')), false);
+});
+
+test('a timeout is retried once and the run continues', async () => {
+  const h = harness({ replies: [clickSend, done, done], timeoutTimes: 1 });
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'done');
+  // The first call timed out, the retry returned the click, then one call returned done.
+  assert.equal(h.modelCalls.length, 3);
+  assert.equal(h.executed.length, 1);
+  assert.equal(h.executed[0].action, 'click');
+  assert.equal(h.updates[h.updates.length - 1].finalMessage, 'Message sent.');
+});
+
+test('a second timeout stops the run with one plain line', async () => {
+  const h = harness({ replies: [done], timeoutTimes: 2 });
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'error');
+  assert.equal(final.code, 'model-error');
+  assert.equal(final.finalMessage, 'Gale stopped: The model endpoint took too long to answer.');
+  // One first try and exactly one retry, then stop.
+  assert.equal(h.modelCalls.length, 2);
+  assert.equal(h.executed.length, 0);
+});
+
+test('a timeout retries once for every step, not only the first', async () => {
+  // Step 1 times out once, step 2 times out once.
+  const h = harness({ replies: [clickSend, clickSend, done, done], timeoutTimes: 0 });
+  const deps = h.deps;
+  let calls = 0;
+  deps.callModel = async ({ messages }) => {
+    h.modelCalls.push(messages);
+    calls += 1;
+    if (calls === 1 || calls === 3) throw new ProviderError('timeout', 'The model endpoint took too long to answer.');
+    if (calls === 2) return clickSend;
+    return done;
+  };
+  const final = await runLoop(deps);
+  assert.equal(final.phase, 'done');
+  assert.equal(calls, 4);
+  assert.equal(h.executed.length, 1);
+});
+
+test('the bar counts the seconds while the model loads', async () => {
+  const h = harness({ replies: [done] });
+  const timers: Array<() => void> = [];
+  let cleared = 0;
+  let entered = false;
+  const holder: { release?: (reply: string) => void } = {};
+  h.deps.setInterval = (fn) => {
+    timers.push(fn);
+    return timers.length;
+  };
+  h.deps.clearInterval = () => {
+    cleared += 1;
+  };
+  h.deps.callModel = () => {
+    entered = true;
+    return new Promise<string>((resolve) => {
+      holder.release = resolve;
+    });
+  };
+
+  const running = runLoop(h.deps);
+  for (let index = 0; index < 50 && !entered; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(entered, true);
+  assert.equal(timers.length, 1);
+
+  // Each timer tick is one second on the bar.
+  timers[0]();
+  timers[0]();
+  timers[0]();
+  assert.ok(h.updates.some((update) => update.phase === 'loading' && update.text === 'Loading model · 1s'));
+  assert.ok(h.updates.some((update) => update.phase === 'loading' && update.text === 'Loading model · 2s'));
+  assert.ok(h.updates.some((update) => update.phase === 'loading' && update.text === 'Loading model · 3s'));
+  // Every update also carries the image size for the run panel.
+  assert.deepEqual(h.updates[h.updates.length - 1].image, { width: 1280, height: 720, kb: 1 });
+
+  holder.release?.(done);
+  const final = await running;
+  assert.equal(final.phase, 'done');
+  assert.equal(cleared, 1);
+});
+
+test('a retry while loading says so in the bar', async () => {
+  const h = harness({ replies: [done] });
+  const timers: Array<() => void> = [];
+  let entered = false;
+  let attempt = 0;
+  h.deps.setInterval = (fn) => {
+    timers.push(fn);
+    return timers.length;
+  };
+  h.deps.clearInterval = () => undefined;
+  h.deps.callModel = () => {
+    entered = true;
+    attempt += 1;
+    if (attempt === 1) return Promise.reject(new ProviderError('timeout', 'The model endpoint took too long to answer.'));
+    timers[timers.length - 1]();
+    return Promise.resolve(done);
+  };
+
+  const final = await runLoop(h.deps);
+  assert.equal(entered, true);
+  assert.equal(final.phase, 'done');
+  assert.ok(h.updates.some((update) => update.phase === 'loading' && update.text === 'Loading model · retry · 1s'));
+});
+
+test('an aborted call does not retry, even after a timeout', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [done], timeoutTimes: 1, controller });
+  h.deps.callModel = async ({ messages }) => {
+    h.modelCalls.push(messages);
+    controller.abort();
+    throw new ProviderError('timeout', 'The model endpoint took too long to answer.');
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.finalMessage, 'Stopped.');
+  assert.equal(h.modelCalls.length, 1);
 });
 
 test('history sent back to the model stays short', async () => {

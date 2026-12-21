@@ -7,6 +7,7 @@ import {
   normalizeBaseUrl,
   normalizeConfig,
   normalizeLocalBase,
+  normalizeTimeoutSec,
   publicConfig,
   summarizeModel,
 } from '../electron/lib/config.ts';
@@ -17,8 +18,8 @@ test('a missing or broken config falls back to demo mode', () => {
     assert.equal(config.model.mode, 'demo');
     assert.equal(config.onboarded, false);
   }
-  assert.deepEqual(normalizeConfig(undefined), { onboarded: false, model: { mode: 'demo' } });
-  assert.deepEqual(DEFAULT_CONFIG, { onboarded: false, model: { mode: 'demo' } });
+  assert.deepEqual(normalizeConfig(undefined), { onboarded: false, model: { mode: 'demo' }, requestTimeoutSec: 180 });
+  assert.deepEqual(DEFAULT_CONFIG, { onboarded: false, model: { mode: 'demo' }, requestTimeoutSec: 180 });
 });
 
 test('normalizes a stored config', () => {
@@ -29,6 +30,7 @@ test('normalizes a stored config', () => {
   assert.deepEqual(local, {
     onboarded: true,
     model: { mode: 'local', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5vl:7b' },
+    requestTimeoutSec: 180,
   });
 
   const cloud = normalizeConfig({
@@ -73,6 +75,7 @@ test('mergeConfig keeps the saved cloud key when the patch has none', () => {
   const saved = {
     onboarded: true,
     model: { mode: 'cloud' as const, baseUrl: 'https://api.example.com/v1', model: 'old-model', apiKey: 'secret-key' },
+    requestTimeoutSec: 180,
   };
 
   const renamed = mergeConfig(saved, {
@@ -104,6 +107,7 @@ test('mergeConfig keeps the key when switching to cloud with the same saved key'
   const saved = {
     onboarded: false,
     model: { mode: 'cloud' as const, baseUrl: 'https://api.example.com/v1', model: 'm', apiKey: 'k' },
+    requestTimeoutSec: 180,
   };
   const cleared = mergeConfig(saved, {
     model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'm', clearKey: true },
@@ -129,11 +133,34 @@ test('publicConfig never exposes the cloud key', () => {
   assert.deepEqual(view, {
     onboarded: true,
     model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'vision-pro', hasKey: true },
+    requestTimeoutSec: 180,
   });
   assert.equal(JSON.stringify(view).includes('very-secret'), false);
 
   const local = publicConfig(normalizeConfig({ model: { mode: 'local', model: 'gemma3:12b' } }));
   assert.deepEqual(local.model, { mode: 'local', baseUrl: DEFAULT_LOCAL_BASE, model: 'gemma3:12b' });
+});
+
+test('request timeout defaults to 3 minutes and can be set in a safe range', () => {
+  assert.equal(normalizeTimeoutSec(undefined), 180);
+  assert.equal(normalizeTimeoutSec('nope'), 180);
+  assert.equal(normalizeTimeoutSec(90), 90);
+  assert.equal(normalizeTimeoutSec('240'), 240);
+  assert.equal(normalizeTimeoutSec(1), 15);
+  assert.equal(normalizeTimeoutSec(-40), 15);
+  assert.equal(normalizeTimeoutSec(99999), 600);
+  assert.equal(normalizeTimeoutSec(179.6), 180);
+
+  const start = normalizeConfig(undefined);
+  const longer = mergeConfig(start, { requestTimeoutSec: 300 });
+  assert.equal(longer.requestTimeoutSec, 300);
+  assert.equal(longer.model.mode, 'demo');
+  // A patch without a timeout keeps the saved value.
+  assert.equal(mergeConfig(longer, { onboarded: true }).requestTimeoutSec, 300);
+  assert.equal(mergeConfig(longer, { requestTimeoutSec: 5 }).requestTimeoutSec, 15);
+  assert.equal(mergeConfig(longer, { requestTimeoutSec: 'junk' }).requestTimeoutSec, 180);
+  assert.equal(publicConfig(longer).requestTimeoutSec, 300);
+  assert.equal(normalizeConfig({ requestTimeoutSec: 240 }).requestTimeoutSec, 240);
 });
 
 test('summarizeModel gives a bar label without secrets', () => {
