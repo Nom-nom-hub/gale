@@ -102,9 +102,8 @@ public static class GaleNative {
     if (!up) Thread.Sleep(4);
   }
   public static void TypeText(string text) {
-    string cr = ((char)13).ToString();
     foreach (char c in text) {
-      if (c == cr) continue;
+      if (c == (char)13) continue;
       if (c == '\\n') { Key(0x0D, false); Key(0x0D, true); continue; }
       if (c == '\\t') { Key(0x09, false); Key(0x09, true); continue; }
       SendUnicode(c, false);
