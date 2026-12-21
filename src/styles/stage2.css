@@ -511,3 +511,114 @@
 .settings-row .settings-pill {
   min-width: 0;
 }
+
+/* ---------- Stage 2.1: image-only models, request timeout ---------- */
+
+.model-option.is-unusable {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  height: auto;
+  min-height: 32px;
+  padding: 5px 11px 5px 8px;
+  color: #77828f;
+  background: rgba(255, 255, 255, 0.018);
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.09);
+  cursor: not-allowed;
+}
+
+.model-option.is-unusable:hover {
+  color: #77828f;
+  background: rgba(255, 255, 255, 0.018);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.model-option.is-unusable .model-option__check {
+  border-style: dashed;
+  opacity: 0.5;
+}
+
+.model-option__note {
+  flex-basis: 100%;
+  padding-left: 22px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.3;
+  color: #a58c8c;
+}
+
+.model-timeout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.model-timeout__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.model-timeout__copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e9edf2;
+}
+
+.model-timeout__copy span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8291a1;
+}
+
+.model-timeout__control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.model-timeout__control input {
+  width: 84px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #f1f3f5;
+  background: rgba(3, 7, 12, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.model-timeout__control input:focus,
+.model-timeout__control input:focus-visible {
+  outline: none;
+  border-color: rgba(182, 161, 255, 0.5);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.32),
+    0 0 0 3px rgba(182, 161, 255, 0.1);
+}
+
+.model-timeout__control > span {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #7f8e9f;
+}
+
+.model-timeout__control .btn--compact {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 11px;
+  font-size: 12.5px;
+}

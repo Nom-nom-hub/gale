@@ -37,7 +37,8 @@
   --state-shadow: 0 0 26px -10px rgba(114, 239, 214, 0.7);
 }
 
-.bar[data-state='thinking'] {
+.bar[data-state='thinking'],
+.bar[data-state='loading'] {
   --aura-a: rgba(182, 161, 255, 0.24);
   --aura-b: rgba(119, 185, 255, 0.12);
   --state-color: #e1daff;
