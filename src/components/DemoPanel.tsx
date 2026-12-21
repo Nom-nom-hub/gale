@@ -158,8 +158,8 @@ export function DemoPanel({
       <div className="view-actions">
         <span className="view-actions__hint">
           {running
-            ? 'Nothing on your desktop is being touched.'
-            : 'That was the mock task. No apps were opened or changed.'}
+            ? 'Nothing on your desktop is being touched. Esc or Stop ends it at once.'
+            : 'That was the mock task. No apps were opened or changed. This panel stays open until you close it.'}
         </span>
         <div className="view-actions__buttons">
           {running ? (
@@ -167,9 +167,15 @@ export function DemoPanel({
               <button type="button" className="btn btn--glass btn--compact" onClick={onClose}>
                 Hide
               </button>
-              <button type="button" className="btn btn--interrupt btn--compact" onClick={onInterrupt}>
+              <button
+                type="button"
+                className="btn btn--interrupt btn--compact"
+                onClick={onInterrupt}
+                title="Stop Gale at once (Esc)"
+                aria-label="Stop Gale"
+              >
                 <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-                Interrupt
+                Stop
               </button>
             </>
           ) : (
