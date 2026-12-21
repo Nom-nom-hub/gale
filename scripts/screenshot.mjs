@@ -144,12 +144,6 @@ try {
     console.log(`shot ${name} · frame ${frame ? `${Math.round(frame.width)}×${Math.round(frame.height)}` : 'missing'}`);
   };
 
-  const shotOf = async (name) => {
-    await wait(450);
-    await page.screenshot({ path: path.join(outDir, name), fullPage: false });
-    console.log(`shot ${name}`);
-  };
-
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.evaluate(() => {
     window.localStorage.clear();
@@ -286,8 +280,8 @@ try {
 
   // 13. Real run while acting (fed by the preview's fake loop).
   const input = page.getByRole('textbox', { name: 'Ask Gale or steer it mid-task' });
-  await input.click({ timeout: 6000 });
-  await input.fill('Send the draft reply in Mail', { timeout: 6000 });
+  await input.click();
+  await input.fill('Send the draft reply in Mail');
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Looking at your screen.' }).waitFor({ state: 'visible', timeout: 4000 });
   check((await page.locator('.bar').getAttribute('data-state')) === 'thinking', 'bar shows thinking');
@@ -327,8 +321,8 @@ try {
   await page.reload({ waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
   await wait(700);
-  await input.click({ timeout: 6000 });
-  await input.fill('Pay the invoice in the shop', { timeout: 6000 });
+  await input.click();
+  await input.fill('Pay the invoice in the shop');
   await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Gale needs your OK.' }).waitFor({ state: 'visible', timeout: 10000 });
   await wait(450);
