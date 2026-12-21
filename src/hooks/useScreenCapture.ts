@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bridge } from '../lib/bridge';
-import type { ScreenSource } from '../types';
+import type { CaptureKind, ScreenSource } from '../types';
 
 export type CaptureMode = 'idle' | 'requesting' | 'live' | 'demo' | 'error';
 
 export type ScreenCapture = {
   mode: CaptureMode;
+  kind: CaptureKind;
   stream: MediaStream | null;
   source: ScreenSource | null;
   error: string | null;
   start: () => Promise<void>;
   stop: () => void;
+  setKind: (kind: CaptureKind) => void;
 };
 
 function describeCaptureError(error: unknown): string {
@@ -26,16 +28,20 @@ function describeCaptureError(error: unknown): string {
 }
 
 /**
- * Owns the desktop capture stream. In the browser preview (no Electron bridge)
+ * Owns the desktop capture stream. Gale streams the whole screen or the
+ * focused window at up to 30 fps. In the browser preview (no Electron bridge)
  * Gale shows a clearly labelled demo view instead of asking for real access.
  */
 export function useScreenCapture(): ScreenCapture {
   const [mode, setMode] = useState<CaptureMode>('idle');
+  const [kind, setKindState] = useState<CaptureKind>('screen');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [source, setSource] = useState<ScreenSource | null>(null);
   const [error, setError] = useState<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const tokenRef = useRef(0);
+  const kindRef = useRef<CaptureKind>('screen');
+  const wantedRef = useRef(false);
 
   const releaseStream = useCallback(() => {
     if (streamRef.current) {
@@ -46,6 +52,7 @@ export function useScreenCapture(): ScreenCapture {
   }, []);
 
   const stop = useCallback(() => {
+    wantedRef.current = false;
     tokenRef.current += 1;
     releaseStream();
     setMode('idle');
@@ -54,6 +61,7 @@ export function useScreenCapture(): ScreenCapture {
   }, [releaseStream]);
 
   const start = useCallback(async () => {
+    wantedRef.current = true;
     if (!bridge.isDesktop) {
       setMode('demo');
       setError(null);
@@ -68,7 +76,7 @@ export function useScreenCapture(): ScreenCapture {
     setError(null);
 
     try {
-      const nextSource = await bridge.getScreenSource();
+      const nextSource = await bridge.getCaptureSource(kindRef.current);
       if (token !== tokenRef.current) return;
 
       if (!nextSource) {
@@ -85,9 +93,11 @@ export function useScreenCapture(): ScreenCapture {
           mandatory: {
             chromeMediaSource: 'desktop',
             chromeMediaSourceId: nextSource.id,
-            maxWidth: 2560,
-            maxHeight: 1600,
-            maxFrameRate: 15,
+            minWidth: nextSource.width,
+            maxWidth: nextSource.width,
+            minHeight: nextSource.height,
+            maxHeight: nextSource.height,
+            maxFrameRate: 30,
           },
         },
       } as unknown as MediaStreamConstraints;
@@ -112,6 +122,27 @@ export function useScreenCapture(): ScreenCapture {
     }
   }, []);
 
+  const setKind = useCallback(
+    (next: CaptureKind) => {
+      if (next === kindRef.current) return;
+      kindRef.current = next;
+      setKindState(next);
+      if (!wantedRef.current) return;
+      // Restart on the new source. On the real desktop this swaps the stream.
+      tokenRef.current += 1;
+      releaseStream();
+      if (bridge.isDesktop) {
+        setMode('requesting');
+        setSource(null);
+        setError(null);
+        window.setTimeout(() => {
+          if (wantedRef.current) void start();
+        }, 0);
+      }
+    },
+    [releaseStream, start],
+  );
+
   useEffect(() => {
     return () => {
       tokenRef.current += 1;
@@ -122,5 +153,5 @@ export function useScreenCapture(): ScreenCapture {
     };
   }, []);
 
-  return { mode, stream, source, error, start, stop };
+  return { mode, kind, stream, source, error, start, stop, setKind };
 }
