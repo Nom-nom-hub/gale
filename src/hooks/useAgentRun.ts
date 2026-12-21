@@ -36,8 +36,13 @@ export function useAgentRun(): AgentRun {
           finalMessage: update?.finalMessage,
           confirm: update?.confirm ?? null,
           code: update?.code,
+          image: update?.image,
         };
-        activeRef.current = next.phase === 'thinking' || next.phase === 'acting' || next.phase === 'confirm';
+        activeRef.current =
+          next.phase === 'thinking' ||
+          next.phase === 'loading' ||
+          next.phase === 'acting' ||
+          next.phase === 'confirm';
         return next.phase === 'idle' && previous.phase === 'idle' ? previous : next;
       });
     });
@@ -86,6 +91,7 @@ export function useAgentRun(): AgentRun {
     });
   }, []);
 
-  const active = run.phase === 'thinking' || run.phase === 'acting' || run.phase === 'confirm';
+  const active =
+    run.phase === 'thinking' || run.phase === 'loading' || run.phase === 'acting' || run.phase === 'confirm';
   return { run, active, start, stop, confirm, reset, fail };
 }

@@ -11,6 +11,8 @@
 import { describeAction, needsConfirmation, parseAction } from './actions.ts';
 import type { ActionBox, GaleAction, ImageBounds, WindowContext } from './actions.ts';
 import type { ChatMessage } from './provider.ts';
+import { describeShot } from './shot.ts';
+import type { ShotInfo } from './shot.ts';
 
 export type LoopLimits = { maxActions: number; maxMs: number };
 
@@ -25,7 +27,7 @@ export type ConfirmRequest = {
   actionText: string;
 };
 
-export type RunPhase = 'thinking' | 'acting' | 'confirm' | 'done' | 'stopped' | 'error';
+export type RunPhase = 'thinking' | 'loading' | 'acting' | 'confirm' | 'done' | 'stopped' | 'error';
 
 export type RunStep = {
   index: number;
@@ -42,6 +44,8 @@ export type RunUpdate = {
   finalMessage?: string;
   confirm?: ConfirmRequest | null;
   code?: string;
+  /** Size of the screen image sent with the request. */
+  image?: ShotInfo;
 };
 
 /** Overlay calls use screenshot pixels, the same space as the action. */
@@ -65,11 +69,20 @@ export type LoopDeps = {
   emit: (update: RunUpdate) => void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Injectable timer used for the "Loading model · Ns" count. Tests pass a manual one. */
+  setInterval?: (fn: () => void, ms: number) => unknown;
+  clearInterval?: (handle: unknown) => void;
 };
 
 const POINTER_LEAD_MS = 360;
 const SETTLE_MS = 420;
 const HISTORY_WINDOW = 10;
+const LOADING_TICK_MS = 1000;
+
+/** A timeout from the model provider. Duck-typed so this file stays free of Electron. */
+function isTimeoutError(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === 'timeout');
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -147,11 +160,15 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
   };
   const now = deps.now ?? (() => Date.now());
   const sleep = deps.sleep ?? defaultSleep;
+  const startTimer = deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
+  const stopTimer =
+    deps.clearInterval ?? ((handle: unknown) => clearInterval(handle as ReturnType<typeof setInterval>));
   const system = buildSystemPrompt(limits);
   const startedAt = now();
 
   let count = 0;
   let finalUpdate: RunUpdate | null = null;
+  let latestImage: ShotInfo | undefined;
 
   const steps: RunStep[] = [];
 
@@ -162,6 +179,7 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
     limit: limits.maxActions,
     steps: steps.map((step) => ({ ...step })),
     confirm: null,
+    image: latestImage,
     ...extra,
   });
 
@@ -208,6 +226,7 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
       if (deps.signal.aborted) return stop('Stopped.', 'stopped');
 
       const bounds: ImageBounds = { width: shot.width, height: shot.height };
+      latestImage = describeShot(shot);
       const requestText =
         count === 0
           ? `Here is the current screen (${shot.width} × ${shot.height} px). Return the first action as one JSON object.`
@@ -225,12 +244,35 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
         },
       ];
 
-      let reply: string;
-      try {
-        reply = await deps.callModel({ messages, screenshot: shot });
-      } catch (error) {
-        if (deps.signal.aborted) return stop('Stopped.', 'stopped');
-        const message = error instanceof Error && error.message ? error.message : 'The model did not answer.';
+      // The first request can take minutes on a cold local model. Count the
+      // seconds in the bar, and retry once if the provider reports a timeout.
+      let reply: string | null = null;
+      let modelFailure: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        let seconds = 0;
+        const timer = startTimer(() => {
+          seconds += 1;
+          const label =
+            attempt === 0 ? `Loading model · ${seconds}s` : `Loading model · retry · ${seconds}s`;
+          deps.emit(snapshot('loading', label));
+        }, LOADING_TICK_MS);
+        try {
+          reply = await deps.callModel({ messages, screenshot: shot });
+          stopTimer(timer);
+          break;
+        } catch (error) {
+          stopTimer(timer);
+          if (deps.signal.aborted) return stop('Stopped.', 'stopped');
+          if (isTimeoutError(error) && attempt === 0) continue;
+          modelFailure = error;
+          break;
+        }
+      }
+      if (reply === null) {
+        const message =
+          modelFailure instanceof Error && modelFailure.message
+            ? modelFailure.message
+            : 'The model did not answer.';
         return finish(
           snapshot('error', 'Gale could not reach the model.', {
             finalMessage: `Gale stopped: ${message}`,

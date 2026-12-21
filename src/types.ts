@@ -1,4 +1,4 @@
-export type GaleState = 'idle' | 'listening' | 'thinking' | 'acting';
+export type GaleState = 'idle' | 'listening' | 'thinking' | 'loading' | 'acting';
 
 export type PanelKind = 'onboarding' | 'preview' | 'demo' | 'run' | 'settings' | null;
 
@@ -20,11 +20,14 @@ export type ModelPatch = {
 export type GaleConfig = {
   onboarded: boolean;
   model: PublicModelChoice;
+  /** How long Gale waits for one model answer, in seconds, before it retries once. */
+  requestTimeoutSec: number;
 };
 
 export type ConfigPatch = {
   onboarded?: boolean;
   model?: ModelPatch;
+  requestTimeoutSec?: number;
 };
 
 export type AppInfo = {
@@ -46,16 +49,20 @@ export type ScreenSource = {
   scaleFactor: number;
 };
 
+export type LocalModelInfo = { name: string; vision: boolean };
+
 export type LocalModelsResult = {
   found: boolean;
-  models: string[];
+  models: LocalModelInfo[];
   baseUrl: string;
   error?: string;
 };
 
 export type CheckResult = { ok: boolean; message: string };
 
-export type RunPhase = 'idle' | 'thinking' | 'acting' | 'confirm' | 'done' | 'stopped' | 'error';
+export type RunPhase = 'idle' | 'thinking' | 'loading' | 'acting' | 'confirm' | 'done' | 'stopped' | 'error';
+
+export type ShotInfo = { width: number; height: number; kb: number };
 
 export type RunStep = {
   index: number;
@@ -79,6 +86,8 @@ export type RunUpdate = {
   finalMessage?: string;
   confirm?: ConfirmRequest | null;
   code?: string;
+  /** Size of the screen image sent with the request. */
+  image?: ShotInfo;
 };
 
 export type StartRunResult =
@@ -147,6 +156,7 @@ export const IDLE_RUN: RunUpdate = {
 export const DEFAULT_CONFIG: GaleConfig = {
   onboarded: false,
   model: { mode: 'demo' },
+  requestTimeoutSec: 180,
 };
 
 declare global {
