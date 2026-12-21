@@ -1,10 +1,28 @@
-import { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, systemPreferences } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  globalShortcut,
+  ipcMain,
+  screen,
+  session,
+  systemPreferences,
+} from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-
-type GaleConfig = {
-  onboarded: boolean;
-};
+import { startRun, stopRun, respondConfirm } from './agent.ts';
+import { getForegroundInfo } from './control.ts';
+import {
+  DEFAULT_LOCAL_BASE,
+  mergeConfig,
+  normalizeBaseUrl,
+  normalizeConfig,
+  normalizeLocalBase,
+  publicConfig,
+} from './lib/config.ts';
+import type { GaleConfig } from './lib/config.ts';
+import { listLocalModels, checkCloud } from './lib/provider.ts';
+import { createOverlayWindow, placeOverlay } from './overlay.ts';
 
 type PermissionState = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
 
@@ -12,6 +30,8 @@ const WINDOW_WIDTH = 960;
 const COLLAPSED_HEIGHT = 112;
 const INITIAL_HEIGHT = 760;
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
+const INDEX_FILE = path.join(__dirname, '..', 'dist', 'index.html');
+const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -22,21 +42,21 @@ function configPath(): string {
 function readConfig(): GaleConfig {
   try {
     const raw = fs.readFileSync(configPath(), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<GaleConfig>;
-    return { onboarded: parsed.onboarded === true };
+    return normalizeConfig(JSON.parse(raw));
   } catch {
-    return { onboarded: false };
+    return normalizeConfig(undefined);
   }
 }
 
 function writeConfig(next: GaleConfig): GaleConfig {
+  const clean = normalizeConfig(next);
   try {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify(next, null, 2), 'utf8');
+    fs.writeFileSync(configPath(), JSON.stringify(clean, null, 2), { encoding: 'utf8', mode: 0o600 });
   } catch (error) {
     console.error('[gale] Could not save config:', error);
   }
-  return next;
+  return clean;
 }
 
 function primaryWorkArea() {
@@ -77,7 +97,7 @@ function createWindow(): void {
     alwaysOnTop: true,
     title: 'Gale',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: PRELOAD_FILE,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -100,6 +120,7 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    stopRun();
   });
 
   // The renderer only ever loads the local UI. New windows and navigation are blocked.
@@ -112,9 +133,7 @@ function createWindow(): void {
   if (DEV_SERVER_URL) {
     void mainWindow.loadURL(`${DEV_SERVER_URL}/?electron=1`);
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), {
-      query: { electron: '1' },
-    });
+    void mainWindow.loadFile(INDEX_FILE, { query: { electron: '1' } });
   }
 
   if (process.env.GALE_DEVTOOLS === '1') {
@@ -161,9 +180,20 @@ async function requestMicAccess(): Promise<PermissionState> {
   return getPermissionState('microphone');
 }
 
-async function getScreenSource() {
+type CaptureKind = 'screen' | 'window';
+
+type CaptureSource = {
+  id: string;
+  kind: CaptureKind;
+  name: string;
+  thumbnail: string;
+  width: number;
+  height: number;
+  scaleFactor: number;
+};
+
+async function getScreenSourceFor(display: Electron.Display): Promise<CaptureSource | null> {
   try {
-    const display = screen.getPrimaryDisplay();
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
       thumbnailSize: { width: 640, height: 400 },
@@ -173,6 +203,7 @@ async function getScreenSource() {
     const primary = sources.find((source) => source.display_id === String(display.id)) ?? sources[0];
     return {
       id: primary.id,
+      kind: 'screen',
       name: primary.name,
       thumbnail: primary.thumbnail.toDataURL(),
       width: Math.round(display.size.width * display.scaleFactor),
@@ -185,18 +216,90 @@ async function getScreenSource() {
   }
 }
 
+async function getFocusedWindowSource(display: Electron.Display): Promise<CaptureSource | null> {
+  if (process.platform !== 'win32') return null;
+  try {
+    const foreground = await getForegroundInfo();
+    if (!foreground.hwnd) return null;
+    const sources = await desktopCapturer.getSources({
+      types: ['window'],
+      thumbnailSize: { width: 320, height: 200 },
+      fetchWindowIcons: false,
+    });
+    const match = sources.find((source) => {
+      const parts = source.id.split(':');
+      return parts[0] === 'window' && Number(parts[1]) === foreground.hwnd;
+    });
+    if (!match) return null;
+    const scale = display.scaleFactor || 1;
+    return {
+      id: match.id,
+      kind: 'window',
+      name: foreground.title || match.name || 'Focused window',
+      thumbnail: match.thumbnail.toDataURL(),
+      width: Math.max(1, Math.round(foreground.width * scale)),
+      height: Math.max(1, Math.round(foreground.height * scale)),
+      scaleFactor: scale,
+    };
+  } catch (error) {
+    console.error('[gale] Could not find the focused window:', error);
+    return null;
+  }
+}
+
+async function getCaptureSource(kind: CaptureKind): Promise<CaptureSource | null> {
+  const display = screen.getPrimaryDisplay();
+  if (kind === 'window') {
+    const focused = await getFocusedWindowSource(display);
+    if (focused) return focused;
+  }
+  return getScreenSourceFor(display);
+}
+
+function tagsUrlFor(baseUrl: string): string {
+  try {
+    return `${new URL(baseUrl).origin}/api/tags`;
+  } catch {
+    return `${defaultLocalOrigin()}/api/tags`;
+  }
+}
+
+function defaultLocalOrigin(): string {
+  return 'http://127.0.0.1:11434';
+}
+
 function registerIpc(): void {
   ipcMain.on('gale:get-config-sync', (event) => {
-    event.returnValue = readConfig();
+    event.returnValue = publicConfig(readConfig());
   });
 
-  ipcMain.handle('gale:get-config', () => readConfig());
+  ipcMain.handle('gale:get-config', () => publicConfig(readConfig()));
 
-  ipcMain.handle('gale:set-config', (_event, patch: Partial<GaleConfig>) => {
+  ipcMain.handle('gale:set-config', (_event, patch: unknown) => {
     const current = readConfig();
-    return writeConfig({
-      onboarded: typeof patch?.onboarded === 'boolean' ? patch.onboarded : current.onboarded,
-    });
+    const next = writeConfig(mergeConfig(current, patch));
+    return publicConfig(next);
+  });
+
+  ipcMain.handle('gale:discover-local', async (_event, raw?: unknown) => {
+    const requested =
+      raw && typeof raw === 'object' && typeof (raw as { baseUrl?: unknown }).baseUrl === 'string'
+        ? (raw as { baseUrl: string }).baseUrl
+        : undefined;
+    const baseUrl = normalizeLocalBase(requested ?? DEFAULT_LOCAL_BASE);
+    return listLocalModels({ baseUrl, tagsUrl: tagsUrlFor(baseUrl), timeoutMs: 4000 });
+  });
+
+  ipcMain.handle('gale:check-cloud', async (_event, raw?: unknown) => {
+    const patch = raw && typeof raw === 'object' ? (raw as { baseUrl?: unknown; apiKey?: unknown }) : {};
+    const baseUrl = normalizeBaseUrl(patch.baseUrl);
+    if (!baseUrl) return { ok: false, message: 'Enter a valid http or https base URL.' };
+    const current = readConfig();
+    const incomingKey = typeof patch.apiKey === 'string' ? patch.apiKey.replace(/[\r\n\t]/g, '').trim() : '';
+    const savedKey =
+      current.model.mode === 'cloud' && current.model.baseUrl === baseUrl ? current.model.apiKey : '';
+    const apiKey = incomingKey || savedKey;
+    return checkCloud({ baseUrl, apiKey: apiKey || undefined, timeoutMs: 10_000 });
   });
 
   ipcMain.handle('gale:app-info', () => ({
@@ -212,10 +315,49 @@ function registerIpc(): void {
 
   ipcMain.handle('gale:request-screen-access', () => requestScreenAccess());
   ipcMain.handle('gale:request-mic-access', () => requestMicAccess());
-  ipcMain.handle('gale:get-screen-source', () => getScreenSource());
+  ipcMain.handle('gale:get-screen-source', () => getCaptureSource('screen'));
+  ipcMain.handle('gale:get-capture-source', (_event, kind: CaptureKind) =>
+    getCaptureSource(kind === 'window' ? 'window' : 'screen'),
+  );
+
+  ipcMain.handle('gale:run-start', (_event, rawPrompt: unknown) => {
+    const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim().slice(0, 4000) : '';
+    if (!prompt) return { ok: false, error: 'no-model' as const };
+    const result = startRun(prompt, readConfig(), {
+      emit: (update) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('gale:run-update', update);
+        }
+      },
+      onFinished: () => {
+        try {
+          globalShortcut.unregister('Escape');
+        } catch {
+          // The shortcut was never registered.
+        }
+      },
+    });
+    if (result.ok) {
+      try {
+        globalShortcut.register('Escape', () => stopRun());
+      } catch {
+        // The window still handles Escape when it has focus.
+      }
+    }
+    return result;
+  });
+
+  ipcMain.handle('gale:run-stop', () => {
+    stopRun();
+    return true;
+  });
+
+  ipcMain.handle('gale:run-confirm', (_event, id: unknown, allow: unknown) =>
+    respondConfirm(typeof id === 'string' ? id : '', allow === true),
+  );
 
   ipcMain.on('gale:set-window-height', (_event, height: number) => {
-    if (typeof height !== 'number' || !Number.isFinite(height)) return;
+    if (typeof height !== 'number' || !Number.isFinite(height) || height < 60) return;
     placeWindow(height);
   });
 
@@ -250,23 +392,27 @@ if (!gotLock) {
     configurePermissions();
     registerIpc();
     createWindow();
+    createOverlayWindow({ preload: PRELOAD_FILE, devServerUrl: DEV_SERVER_URL, indexFile: INDEX_FILE });
 
-    screen.on('display-metrics-changed', () => {
+    const replaceWindows = () => {
       if (mainWindow) placeWindow(mainWindow.getBounds().height);
-    });
-    screen.on('display-added', () => {
-      if (mainWindow) placeWindow(mainWindow.getBounds().height);
-    });
-    screen.on('display-removed', () => {
-      if (mainWindow) placeWindow(mainWindow.getBounds().height);
-    });
+      placeOverlay();
+    };
+    screen.on('display-metrics-changed', replaceWindows);
+    screen.on('display-added', replaceWindows);
+    screen.on('display-removed', replaceWindows);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
   });
 
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
 }
+
