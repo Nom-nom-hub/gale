@@ -306,7 +306,8 @@ export function Onboarding({
                 screen.
               </p>
               <p className="onboard__body">
-                This stage only shows you the live view. Gale cannot move your mouse or type yet.
+                Gale can click, type, scroll and press keys when you ask. Esc or Stop ends any run at
+                once, and password fields, payment screens and system dialogs always ask first.
               </p>
               <PermissionCard
                 icon={<MonitorUp size={18} strokeWidth={2} />}
@@ -392,16 +393,18 @@ export function Onboarding({
                   <span className="model-card__icon">
                     <Sparkles size={17} strokeWidth={2} />
                   </span>
-                  <span className="model-card__badge">Next stage</span>
+                  <span className="model-card__badge">In Settings</span>
                 </div>
                 <strong>Bring your own model</strong>
                 <p>
-                  Connect local Ollama or any compatible endpoint. Gale does not bundle a model.
+                  Pick a model from local Ollama, or add any cloud endpoint with a standard chat API.
+                  Gale does not bundle a model.
                 </p>
               </div>
               <p className="onboard__note">
                 <LockKeyhole size={14} strokeWidth={2} />
-                Nothing leaves your device until you connect a model.
+                Nothing leaves your device until you connect a model in Settings. Without one, Gale
+                plays the scripted demo task.
               </p>
             </>
           )}
