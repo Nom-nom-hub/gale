@@ -53,10 +53,12 @@ All screenshots are rendered at 1440 × 1000 from the built web preview. In the 
 Requirements: Node.js 20 or newer (tested on Node 24), npm, and Windows 10/11 x64 for real capture, input and the overlay.
 
 ```bash
-npm install
+npm ci               # Installs the exact versions from package-lock.json
 npm run dev          # Vite renderer + Electron desktop window
 npm test             # Unit tests for the action parser, config, provider and loop
 ```
+
+`package-lock.json` is committed, so `npm ci` installs the same dependency tree every time (in CI as well as locally).
 
 `npm run dev:web` starts only the browser preview at `http://127.0.0.1:5173`. There is no Electron window there, so Gale uses a sample desktop, simulates permission prompts, fakes local model discovery and plays a fake run for the run panel. The preview labels that view `Demo view`.
 
@@ -124,7 +126,14 @@ Other scripts:
 - Control macOS or Linux. Real input, the focused-window capture and the overlay are Windows only in this stage. On other systems the loop stops with a plain line.
 - Read screen contents through accessibility APIs. Safety checks use the active window's title, process name and dialog class, so a password field inside a neutral window title is not detected on its own.
 - Ship a macOS build or a tray icon / global hotkey.
-- Include `package-lock.json` in the repository.
+### Fixes in Stage 2.2
+
+- **Esc stops a run but no longer gets stuck.** The global Esc shortcut is held for the length of a run and released by the run's own cleanup, so Esc is not captured while Gale is idle (and not on macOS, where runs cannot start yet). A refused registration is logged instead of silently ignored, and a stopped run that is still unwinding cannot release the shortcut of the run that replaced it.
+- **A finished run never leaves Gale busy.** The run slot is released as soon as Stop is pressed and again when the loop ends, even if it ends on an error, so the next request is not answered with "Gale is already busy" until a restart.
+- **The 90 s cap also holds inside a step.** It was only checked between actions, so a slow confirm or pointer lead-in could start one more click after the limit had already passed. It is now checked again right before the action runs, and a cap under one second reads "1 seconds" instead of "0 seconds".
+- **The safety check runs again right before the action.** The window in front is read a second time just before the click or typing, so a click that opens a payment page or a system dialog is confirmed before anything happens in it. The same window you already allowed is not asked about twice.
+- **A cloud key stays with its own endpoint.** Changing the base URL to a different host no longer reuses the saved key; the old key is only kept for the same endpoint, and a new host needs its own key.
+- **The model is told to ignore instructions on the screen.** The system prompt now treats everything visible on the screen as data, not as instructions.
 
 ## How it works
 

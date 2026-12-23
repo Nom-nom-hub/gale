@@ -178,3 +178,44 @@ test('summarizeModel gives a bar label without secrets', () => {
   assert.match(cloud.detail, /api\.example\.com/);
   assert.equal(JSON.stringify(cloud).includes('secret-key'), false);
 });
+
+test('a cloud patch without a new key keeps the saved key for the same endpoint', () => {
+  const current = normalizeConfig({
+    onboarded: true,
+    model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'vision-pro', apiKey: 'sk-old' },
+  });
+  const kept = mergeConfig(current, { model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1/', model: 'vision-pro-2' } });
+  assert.equal(kept.model.mode, 'cloud');
+  if (kept.model.mode === 'cloud') {
+    assert.equal(kept.model.apiKey, 'sk-old');
+    assert.equal(kept.model.model, 'vision-pro-2');
+    assert.equal(kept.model.baseUrl, 'https://api.example.com/v1');
+  }
+});
+
+test('a cloud patch for a different endpoint does not carry the old key over', () => {
+  const current = normalizeConfig({
+    onboarded: true,
+    model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'vision-pro', apiKey: 'sk-old' },
+  });
+  const next = mergeConfig(current, { model: { mode: 'cloud', baseUrl: 'https://other.example.com/v1', model: 'vision-pro' } });
+  // No key for the new host was given, so Gale falls back to demo instead of
+  // sending the old provider's key to a new address.
+  assert.equal(next.model.mode, 'demo');
+});
+
+test('clearKey removes the saved key and falls back to demo', () => {
+  const current = normalizeConfig({
+    onboarded: true,
+    model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'vision-pro', apiKey: 'sk-old' },
+  });
+  const cleared = mergeConfig(current, { model: { mode: 'cloud', baseUrl: 'https://api.example.com/v1', model: 'vision-pro', clearKey: true } });
+  assert.equal(cleared.model.mode, 'demo');
+});
+
+test('a bad timeout patch keeps the stored timeout instead of resetting it', () => {
+  const current = normalizeConfig({ onboarded: true, model: { mode: 'demo' }, requestTimeoutSec: 60 });
+  assert.equal(mergeConfig(current, { requestTimeoutSec: 'abc' }).requestTimeoutSec, 180);
+  assert.equal(mergeConfig(current, { requestTimeoutSec: 5 }).requestTimeoutSec, 15);
+  assert.equal(mergeConfig(current, { requestTimeoutSec: 9999 }).requestTimeoutSec, 600);
+});

@@ -155,6 +155,12 @@ export function SettingsPanel({
     }
   }, [onSaveTimeout, timeoutSec]);
 
+  // Compare the same way the main process stores the URL: strip a trailing
+  // slash and a pasted /chat/completions or /models suffix, so a saved key is
+  // still recognized after the user re-pastes the address with a slash.
+  const normalizedBase = (raw: string) =>
+    raw.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '');
+
   const saveCloud = useCallback(async () => {
     const baseUrl = cloudBase.trim();
     const model = cloudModel.trim();
@@ -162,9 +168,15 @@ export function SettingsPanel({
       setStatus({ tone: 'error', text: 'Enter the base URL and the model name.' });
       return;
     }
-    const savedKey = config.model.mode === 'cloud' && config.model.hasKey;
+    // A saved key belongs to the endpoint it was saved for. Asking for a key
+    // here, before the save, keeps a changed URL from wiping the stored
+    // endpoint, model and key just to report an error afterwards.
+    const savedKey =
+      config.model.mode === 'cloud' &&
+      config.model.hasKey &&
+      normalizedBase(config.model.baseUrl) === normalizedBase(baseUrl);
     if (!cloudKey.trim() && !savedKey) {
-      setStatus({ tone: 'error', text: 'Paste your API key.' });
+      setStatus({ tone: 'error', text: 'Paste your API key for this endpoint.' });
       return;
     }
     setSaving(true);
@@ -219,7 +231,9 @@ export function SettingsPanel({
   }, [onSaveModel]);
 
   const savedKeyForBase =
-    config.model.mode === 'cloud' && config.model.hasKey && config.model.baseUrl === cloudBase.trim().replace(/\/+$/, '');
+    config.model.mode === 'cloud' &&
+    config.model.hasKey &&
+    normalizedBase(config.model.baseUrl) === normalizedBase(cloudBase);
   const hasModel = config.model.mode !== 'demo';
 
   return (

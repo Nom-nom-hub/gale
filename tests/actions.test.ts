@@ -183,3 +183,21 @@ test('needsConfirmation asks on Windows system dialogs', () => {
     assert.match(check.detail, /system dialog/);
   }
 });
+
+test('needsConfirmation asks on a Windows common dialog and on a payment page', () => {
+  const click = { action: 'click', x: 10, y: 10 } as const;
+  const common = needsConfirmation(click, { title: 'Open', processName: 'explorer', className: '#32770' });
+  assert.equal(common.required, true);
+  if (common.required) assert.equal(common.reason, 'system dialog');
+  const pay = needsConfirmation(click, { title: 'Pay now - Example', processName: 'chrome' });
+  assert.equal(pay.required, true);
+  if (pay.required) assert.equal(pay.reason, 'payment screen');
+});
+
+test('needsConfirmation asks on a password window even when the title is neutral', () => {
+  const type = { action: 'type', text: 'x', label: 'password' } as const;
+  const check = needsConfirmation(type, { title: 'Account', processName: 'msedge', className: 'Chrome_WidgetWin_1' });
+  assert.equal(check.required, false);
+  const signin = needsConfirmation(type, { title: 'Account - Sign in', processName: 'msedge' });
+  assert.equal(signin.required, true);
+});

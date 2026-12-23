@@ -35,7 +35,10 @@ function cleanBaseUrl(raw: unknown): string | null {
     const url = new URL(text);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     if (url.username || url.password) return null;
-    url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
+    url.pathname = url.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/i, '')
+      .replace(/\/models$/i, '');
     url.hash = '';
     url.search = '';
     return url.toString().replace(/\/+$/, '');
@@ -288,7 +291,8 @@ const previewBridge: GaleBridge = {
     if (!baseUrl) return { ok: false, message: 'Enter a valid http or https base URL.' };
     const incoming = typeof options?.apiKey === 'string' ? options.apiKey.trim() : '';
     const saved = readLocalConfig().model;
-    const hasSaved = saved.mode === 'cloud' && saved.hasKey && saved.baseUrl === baseUrl;
+    const hasSaved =
+      saved.mode === 'cloud' && saved.hasKey && cleanBaseUrl(saved.baseUrl) === baseUrl;
     if (!incoming && !hasSaved) return { ok: false, message: 'Paste an API key first.' };
     await wait(450);
     return { ok: true, message: 'Connected. This is the browser preview, so nothing was sent.' };
