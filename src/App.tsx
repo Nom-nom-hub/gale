@@ -381,8 +381,10 @@ export default function App() {
 
   const handleRunAgain = useCallback(() => {
     setListening(false);
+    // A real run that is still going must not be left behind a new demo task.
+    if (runActive) agent.stop();
     runTask(task.prompt || DEMO_PROMPT);
-  }, [runTask, task.prompt]);
+  }, [agent, runActive, runTask, task.prompt]);
 
   const handleLiveRunAgain = useCallback(() => {
     if (runPrompt.trim()) void startRealRun(runPrompt);

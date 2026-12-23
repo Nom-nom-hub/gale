@@ -430,3 +430,210 @@ test('history sent back to the model stays short', async () => {
   assert.ok(lastCall.length <= 13, `expected a short history, got ${lastCall.length} messages`);
   assert.deepEqual(lastCall[1], { role: 'user', content: 'Task: Do the thing' });
 });
+
+test('a stop during the model call ends the run as stopped, not as an error', async () => {
+  const controller = new AbortController();
+  const updates: RunUpdate[] = [];
+  const executed: GaleAction[] = [];
+  const deps: LoopDeps = {
+    prompt: 'Do the thing',
+    signal: controller.signal,
+    capture: async () => shot,
+    callModel: async () => {
+      controller.abort();
+      throw new ProviderError('aborted', 'Stopped.');
+    },
+    execute: async (action) => {
+      executed.push(action);
+      return 'ok';
+    },
+    getContext: async () => ({ title: 'Inbox - Mail' }),
+    confirm: async () => true,
+    emit: (update) => updates.push(update),
+    sleep: async () => undefined,
+    now: () => 0,
+  };
+  const final = await runLoop(deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(executed.length, 0);
+  assert.ok(updates.some((u) => u.phase === 'thinking'));
+});
+
+test('stopping while a confirm is pending stops the run without acting', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const controller = new AbortController();
+  const h = harness({
+    replies: [pay],
+    context: { title: 'Checkout', processName: 'chrome' },
+    allowConfirm: false,
+    hangConfirm: true,
+    controller,
+  });
+  setTimeout(() => controller.abort(), 20);
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.confirms.length, 1);
+});
+
+test('stops once the time limit is reached even if the action cap is not', async () => {
+  const h = harness({
+    replies: [clickSend, clickSend, done],
+    limits: { maxActions: 20, maxMs: 500 },
+  });
+  // Each action takes 360 + 420 = 780 ms of simulated time, so the first loop
+  // pass after one action is already past the 500 ms limit.
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'max-time');
+  assert.equal(h.executed.length, 1);
+});
+
+test('a window that turns into a payment screen before the action asks again', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const inbox = { title: 'Inbox - Mail', processName: 'Mail' };
+  const checkout = { title: 'Checkout', processName: 'chrome' };
+  // One run: the first check reads the inbox, then the live check before the
+  // action reads the payment screen.
+  const h = harness({ replies: [pay, done], allowConfirm: false });
+  const contexts = [inbox, checkout];
+  let index = 0;
+  h.deps.getContext = async () => contexts[Math.min(index++, contexts.length - 1)];
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.confirms.length, 1);
+  assert.match(h.confirms[0].detail, /payment screen/);
+});
+
+test('the same window that was already allowed is not asked about twice', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const h = harness({
+    replies: [pay, done],
+    context: { title: 'Checkout', processName: 'chrome' },
+    allowConfirm: true,
+  });
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'done');
+  assert.equal(h.confirms.length, 1);
+  assert.equal(h.executed.length, 1);
+});
+
+test('the safety prompt says which window it checked', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const h = harness({ replies: [pay, done], context: { title: 'Checkout', processName: 'chrome' }, allowConfirm: false });
+  await runLoop(h.deps);
+  assert.equal(h.confirms.length, 1);
+  assert.match(h.confirms[0].detail, /“Checkout” looks like a payment screen/);
+  assert.match(h.confirms[0].detail, /Gale will ask before it clicks or types there/);
+});
+
+test('a click that lands on a system dialog asks before it runs', async () => {
+  const click = '{"action":"click","x":300,"y":200,"label":"open"}';
+  const inbox = { title: 'Inbox - Mail', processName: 'Mail' };
+  const dialog = { title: 'Open', processName: 'explorer', className: '#32770' };
+  const h = harness({ replies: [click, done], allowConfirm: false });
+  const contexts = [inbox, dialog];
+  let index = 0;
+  h.deps.getContext = async () => contexts[Math.min(index++, contexts.length - 1)];
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.confirms.length, 1);
+  assert.match(h.confirms[0].detail, /system dialog/);
+});
+
+test('the time limit is checked again right before the action runs', async () => {
+  // The model answers in time, then the pointer lead-in pushes the run past
+  // the cap. The click must not happen after the limit has passed.
+  const h = harness({
+    replies: [clickSend, clickSend, done],
+    limits: { maxActions: 20, maxMs: 200 },
+  });
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'max-time');
+  assert.equal(h.executed.length, 0);
+  assert.equal(final.count, 1);
+  assert.equal(final.steps[0].state, 'done');
+});
+
+test('a run that ends on time reports a whole number of seconds', async () => {
+  const h = harness({ replies: [clickSend, done], limits: { maxActions: 20, maxMs: 500 } });
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'max-time');
+  assert.equal(final.finalMessage, 'Gale stopped after 1 seconds.');
+});
+
+test('an abort right before the action stops the run without clicking', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [clickSend, done], controller });
+  // The run is stopped while the pointer lead-in is sleeping.
+  h.deps.sleep = async () => {
+    controller.abort();
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.overlayCalls.includes('click:640,360'), false);
+  assert.equal(final.steps[0].state, 'active');
+});
+
+test('an abort after the action settles does not run the next step', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [clickSend, done], controller });
+  let sleeps = 0;
+  h.deps.sleep = async () => {
+    sleeps += 1;
+    // The pointer lead-in is the first sleep; the settle delay is the second.
+    if (sleeps === 2) controller.abort();
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(h.executed.length, 1);
+  assert.equal(h.modelCalls.length, 1);
+});
+
+test('an abort while the screen is being captured ends the run', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [clickSend, done], controller });
+  h.deps.capture = async () => {
+    controller.abort();
+    return shot;
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(h.executed.length, 0);
+  assert.equal(h.modelCalls.length, 0);
+});
+
+test('a failed capture after an abort reads as stopped, not as an error', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [clickSend, done], controller });
+  h.deps.capture = async () => {
+    controller.abort();
+    throw new Error('screen capture failed');
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(final.finalMessage, 'Stopped.');
+});
+
+test('an abort while the action runs reads as stopped, not as an input error', async () => {
+  const controller = new AbortController();
+  const h = harness({ replies: [clickSend, done], controller });
+  h.deps.execute = async () => {
+    controller.abort();
+    throw new Error('input helper aborted');
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'stopped');
+  assert.equal(final.finalMessage, 'Stopped.');
+});

@@ -41,6 +41,10 @@ export function stopRun(): void {
   state.pending = null;
   pending?.resolve(false);
   state.controller.abort();
+  // Release the run slot right away. The loop also clears it in its own
+  // finally, but a run that is stuck on a slow provider call must not block
+  // the next run until the request times out.
+  if (active === state) active = null;
 }
 
 export function respondConfirm(id: string, allow: boolean): boolean {
@@ -234,12 +238,30 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
         code: 'internal',
       });
     } finally {
+      // Always release the run slot, even when the loop failed before it could
+      // report anything. A stuck `active` makes every later run answer "busy"
+      // until the app is restarted.
       if (active === state) active = null;
-      sendOverlayEvent({ type: 'hide' });
-      options.onFinished();
+      try {
+        sendOverlayEvent({ type: 'hide' });
+      } catch {
+        // The overlay may already be gone; the run still has to end cleanly.
+      }
+      try {
+        options.onFinished();
+      } catch {
+        // Nothing more can be done here.
+      }
     }
   };
 
-  void run();
+  // `run` never rejects: its own catch/finally handles everything. Guard the
+  // call anyway so a synchronous throw can never leave `active` set.
+  try {
+    void run();
+  } catch (error) {
+    if (active === state) active = null;
+    return { ok: false, error: 'unsupported', message: plainError(error, 'Gale could not start this run.') };
+  }
   return { ok: true };
 }

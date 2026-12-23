@@ -218,8 +218,15 @@ export function SettingsPanel({
     }
   }, [onSaveModel]);
 
+  // Compare the same way the main process stores the URL: strip a trailing
+  // slash and a pasted /chat/completions or /models suffix, so a saved key is
+  // still recognized after the user re-pastes the address with a slash.
+  const normalizedBase = (raw: string) =>
+    raw.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '');
   const savedKeyForBase =
-    config.model.mode === 'cloud' && config.model.hasKey && config.model.baseUrl === cloudBase.trim().replace(/\/+$/, '');
+    config.model.mode === 'cloud' &&
+    config.model.hasKey &&
+    normalizedBase(config.model.baseUrl) === normalizedBase(cloudBase);
   const hasModel = config.model.mode !== 'demo';
 
   return (

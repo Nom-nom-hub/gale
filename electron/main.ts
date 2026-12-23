@@ -108,6 +108,9 @@ function createWindow(): void {
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    registerEscape();
+  }
   if (process.platform === 'win32') {
     // Keep Gale's own bar and panel out of screenshots, so the model never sees
     // Gale over the app it is working on.
@@ -269,6 +272,22 @@ function tagsUrlFor(baseUrl: string): string {
   }
 }
 
+/**
+ * Esc stops a run from anywhere on the desktop. It is registered once, when
+ * the window is created, and released when the app quits. Registering it per
+ * run meant a fast stop/start could leave Esc captured with no run to stop,
+ * and a refused registration was swallowed without a trace.
+ */
+function registerEscape(): void {
+  try {
+    if (!globalShortcut.register('Escape', () => stopRun())) {
+      console.warn('[gale] Esc is already taken by another app; Esc will only stop a run while Gale has focus.');
+    }
+  } catch (error) {
+    console.warn('[gale] Could not register Esc:', error);
+  }
+}
+
 function defaultLocalOrigin(): string {
   return 'http://127.0.0.1:11434';
 }
@@ -335,20 +354,9 @@ function registerIpc(): void {
         }
       },
       onFinished: () => {
-        try {
-          globalShortcut.unregister('Escape');
-        } catch {
-          // The shortcut was never registered.
-        }
+        // Esc stays registered for the lifetime of the window; nothing to undo.
       },
     });
-    if (result.ok) {
-      try {
-        globalShortcut.register('Escape', () => stopRun());
-      } catch {
-        // The window still handles Escape when it has focus.
-      }
-    }
     return result;
   });
 

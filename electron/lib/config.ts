@@ -172,11 +172,17 @@ export function mergeConfig(current: GaleConfig, patch: unknown): GaleConfig {
       const baseUrl = normalizeBaseUrl(modelPatch.baseUrl);
       const model = cleanModelName(modelPatch.model);
       const incomingKey = modelPatch.clearKey === true ? '' : cleanKey(modelPatch.apiKey);
-      const previousKey = base.model.mode === 'cloud' ? base.model.apiKey : '';
+      // Only reuse the saved key for the same endpoint. A key is a secret for
+      // one provider: pasting a new base URL must not send the old key there.
+      const previousCloud = base.model.mode === 'cloud' ? base.model : null;
+      const sameEndpoint = previousCloud !== null && previousCloud.baseUrl === baseUrl;
+      const previousKey = sameEndpoint && previousCloud ? previousCloud.apiKey : '';
       const apiKey = incomingKey || (modelPatch.clearKey === true ? '' : previousKey);
       if (baseUrl && model && apiKey) {
         next.model = { mode: 'cloud', baseUrl, model, apiKey };
-      } else if (modelPatch.clearKey === true) {
+      } else if (modelPatch.clearKey === true || (baseUrl && model && !sameEndpoint)) {
+        // A different endpoint with no key of its own: keep the stored config
+        // out of the way instead of leaving the old key against a new host.
         next.model = { mode: 'demo' };
       }
     }
