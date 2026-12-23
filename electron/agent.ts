@@ -26,6 +26,8 @@ export type AgentOptions = {
 type ActiveRun = {
   controller: AbortController;
   pending: { id: string; resolve: (allow: boolean) => void } | null;
+  /** False once Stop is pressed, so a run that is still unwinding is silent. */
+  live: boolean;
 };
 
 let active: ActiveRun | null = null;
@@ -37,13 +39,15 @@ export function isRunActive(): boolean {
 export function stopRun(): void {
   if (!active) return;
   const state = active;
+  state.live = false;
   const pending = state.pending;
   state.pending = null;
   pending?.resolve(false);
   state.controller.abort();
   // Release the run slot right away. The loop also clears it in its own
   // finally, but a run that is stuck on a slow provider call must not block
-  // the next run until the request times out.
+  // the next run until the request times out. `live = false` above keeps the
+  // unwinding run from emitting over the run that replaces it.
   if (active === state) active = null;
 }
 
@@ -183,14 +187,22 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
   }
 
   const controller = new AbortController();
-  const state: ActiveRun = { controller, pending: null };
+  const state: ActiveRun = { controller, pending: null, live: true };
   active = state;
+
+  // A stopped run can still be unwinding while a new run starts. Only the
+  // run that owns the slot may write to the window or hide the overlay.
+  const ownsRun = () => state.live && active === state;
+  const emit = (update: RunUpdate) => {
+    if (!ownsRun()) return;
+    options.emit(update);
+  };
 
   let latestBounds: ImageBounds = { width: 1280, height: 720 };
 
   const confirm = (request: ConfirmRequest) =>
     new Promise<boolean>((resolve) => {
-      if (state.controller.signal.aborted) {
+      if (state.controller.signal.aborted || !ownsRun()) {
         resolve(false);
         return;
       }
@@ -225,10 +237,10 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
         overlay: makeOverlay(() => latestBounds),
         getContext,
         confirm,
-        emit: options.emit,
+        emit,
       });
     } catch (error) {
-      options.emit({
+      emit({
         phase: 'error',
         text: 'Gale stopped.',
         count: 0,
@@ -241,16 +253,24 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
       // Always release the run slot, even when the loop failed before it could
       // report anything. A stuck `active` makes every later run answer "busy"
       // until the app is restarted.
+      const owned = ownsRun();
       if (active === state) active = null;
-      try {
-        sendOverlayEvent({ type: 'hide' });
-      } catch {
-        // The overlay may already be gone; the run still has to end cleanly.
+      if (owned) {
+        try {
+          sendOverlayEvent({ type: 'hide' });
+        } catch {
+          // The overlay may already be gone; the run still has to end cleanly.
+        }
       }
-      try {
-        options.onFinished();
-      } catch {
-        // Nothing more can be done here.
+      // Only the run that still owns the slot may clean up after it. A run
+      // that was stopped and replaced must not release the new run's Esc or
+      // report itself finished.
+      if (owned) {
+        try {
+          options.onFinished();
+        } catch {
+          // Nothing more can be done here.
+        }
       }
     }
   };
@@ -260,6 +280,7 @@ export function startRun(prompt: string, config: GaleConfig, options: AgentOptio
   try {
     void run();
   } catch (error) {
+    state.live = false;
     if (active === state) active = null;
     return { ok: false, error: 'unsupported', message: plainError(error, 'Gale could not start this run.') };
   }

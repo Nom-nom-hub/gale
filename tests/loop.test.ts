@@ -555,8 +555,9 @@ test('the time limit is checked again right before the action runs', async () =>
   assert.equal(final.phase, 'stopped');
   assert.equal(final.code, 'max-time');
   assert.equal(h.executed.length, 0);
-  assert.equal(final.count, 1);
-  assert.equal(final.steps[0].state, 'done');
+  // The action never ran, so it is not counted and not shown as done.
+  assert.equal(final.count, 0);
+  assert.deepEqual(final.steps, []);
 });
 
 test('a run that ends on time reports a whole number of seconds', async () => {
@@ -564,7 +565,7 @@ test('a run that ends on time reports a whole number of seconds', async () => {
   const final = await runLoop(h.deps);
   assert.equal(final.phase, 'stopped');
   assert.equal(final.code, 'max-time');
-  assert.equal(final.finalMessage, 'Gale stopped after 1 seconds.');
+  assert.equal(final.finalMessage, 'Gale stopped after 1 second.');
 });
 
 test('an abort right before the action stops the run without clicking', async () => {
@@ -636,4 +637,46 @@ test('an abort while the action runs reads as stopped, not as an input error', a
   assert.equal(final.phase, 'stopped');
   assert.equal(final.code, 'stopped');
   assert.equal(final.finalMessage, 'Stopped.');
+});
+
+test('an approval that arrives after the deadline does not run the action', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const inbox = { title: 'Inbox - Mail', processName: 'Mail' };
+  const checkout = { title: 'Checkout', processName: 'chrome' };
+  // The window turns into a payment screen during the lead-in, so the late
+  // confirm asks. The user approves, but by then the cap has passed.
+  const h = harness({ replies: [pay, done], allowConfirm: true, limits: { maxActions: 20, maxMs: 1000 } });
+  const contexts = [inbox, checkout];
+  let index = 0;
+  h.deps.getContext = async () => contexts[Math.min(index++, contexts.length - 1)];
+  // The lead-in takes the run to 360 ms, under the 1000 ms cap. The user
+  // thinks it over and approves at 1500 ms.
+  h.deps.now = () => {
+    const seen = h.updates.length;
+    return seen >= 4 ? 1500 : 0;
+  };
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'stopped');
+  assert.equal(final.code, 'max-time');
+  assert.equal(h.confirms.length, 1);
+  assert.equal(h.executed.length, 0);
+  assert.equal(final.count, 0);
+  assert.deepEqual(final.steps, []);
+});
+
+test('the bar goes back to acting after a late approval', async () => {
+  const pay = '{"action":"click","x":500,"y":600,"label":"pay now"}';
+  const inbox = { title: 'Inbox - Mail', processName: 'Mail' };
+  const checkout = { title: 'Checkout', processName: 'chrome' };
+  const h = harness({ replies: [pay, done], allowConfirm: true });
+  const contexts = [inbox, checkout];
+  let index = 0;
+  h.deps.getContext = async () => contexts[Math.min(index++, contexts.length - 1)];
+  const final = await runLoop(h.deps);
+  assert.equal(final.phase, 'done');
+  assert.equal(h.executed.length, 1);
+  const lateConfirm = h.updates.findIndex((u) => u.phase === 'confirm');
+  assert.ok(lateConfirm >= 0);
+  assert.equal(h.updates[lateConfirm + 1].phase, 'acting');
+  assert.equal(h.updates[lateConfirm + 1].text, 'Clicking Pay now');
 });

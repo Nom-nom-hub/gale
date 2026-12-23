@@ -34,6 +34,8 @@ const INDEX_FILE = path.join(__dirname, '..', 'dist', 'index.html');
 const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 
 let mainWindow: BrowserWindow | null = null;
+/** Whether Gale currently holds the global Esc shortcut (only while a run is active). */
+let escapeRegistered = false;
 
 function configPath(): string {
   return path.join(app.getPath('userData'), 'gale-config.json');
@@ -108,9 +110,6 @@ function createWindow(): void {
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    registerEscape();
-  }
   if (process.platform === 'win32') {
     // Keep Gale's own bar and panel out of screenshots, so the model never sees
     // Gale over the app it is working on.
@@ -273,18 +272,32 @@ function tagsUrlFor(baseUrl: string): string {
 }
 
 /**
- * Esc stops a run from anywhere on the desktop. It is registered once, when
- * the window is created, and released when the app quits. Registering it per
- * run meant a fast stop/start could leave Esc captured with no run to stop,
- * and a refused registration was swallowed without a trace.
+ * Esc stops a run from anywhere on the desktop. It is registered for the
+ * lifetime of a run, not for the lifetime of the window: while Gale is idle
+ * Esc belongs to whatever the user is doing. The registration is released by
+ * the run's own cleanup, and a refused registration is logged instead of
+ * swallowed.
  */
 function registerEscape(): void {
+  if (escapeRegistered) return;
   try {
-    if (!globalShortcut.register('Escape', () => stopRun())) {
+    if (globalShortcut.register('Escape', () => stopRun())) {
+      escapeRegistered = true;
+    } else {
       console.warn('[gale] Esc is already taken by another app; Esc will only stop a run while Gale has focus.');
     }
   } catch (error) {
     console.warn('[gale] Could not register Esc:', error);
+  }
+}
+
+function unregisterEscape(): void {
+  if (!escapeRegistered) return;
+  escapeRegistered = false;
+  try {
+    globalShortcut.unregister('Escape');
+  } catch {
+    // The shortcut was already released by the system.
   }
 }
 
@@ -354,9 +367,10 @@ function registerIpc(): void {
         }
       },
       onFinished: () => {
-        // Esc stays registered for the lifetime of the window; nothing to undo.
+        unregisterEscape();
       },
     });
+    if (result.ok) registerEscape();
     return result;
   });
 
@@ -421,6 +435,7 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    escapeRegistered = false;
     globalShortcut.unregisterAll();
   });
 

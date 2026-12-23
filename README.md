@@ -128,7 +128,7 @@ Other scripts:
 - Ship a macOS build or a tray icon / global hotkey.
 ### Fixes in Stage 2.2
 
-- **Esc stops a run but no longer gets stuck.** The global Esc shortcut is registered once when the window opens and released when Gale quits, instead of being registered and unregistered for every run. A refused registration is logged instead of silently ignored.
+- **Esc stops a run but no longer gets stuck.** The global Esc shortcut is held for the length of a run and released by the run's own cleanup, so Esc is not captured while Gale is idle (and not on macOS, where runs cannot start yet). A refused registration is logged instead of silently ignored, and a stopped run that is still unwinding cannot release the shortcut of the run that replaced it.
 - **A finished run never leaves Gale busy.** The run slot is released as soon as Stop is pressed and again when the loop ends, even if it ends on an error, so the next request is not answered with "Gale is already busy" until a restart.
 - **The 90 s cap also holds inside a step.** It was only checked between actions, so a slow confirm or pointer lead-in could start one more click after the limit had already passed. It is now checked again right before the action runs, and a cap under one second reads "1 seconds" instead of "0 seconds".
 - **The safety check runs again right before the action.** The window in front is read a second time just before the click or typing, so a click that opens a payment page or a system dialog is confirmed before anything happens in it. The same window you already allowed is not asked about twice.

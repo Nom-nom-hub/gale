@@ -35,7 +35,10 @@ function cleanBaseUrl(raw: unknown): string | null {
     const url = new URL(text);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     if (url.username || url.password) return null;
-    url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
+    url.pathname = url.pathname
+      .replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/i, '')
+      .replace(/\/models$/i, '');
     url.hash = '';
     url.search = '';
     return url.toString().replace(/\/+$/, '');

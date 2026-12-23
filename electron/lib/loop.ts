@@ -125,7 +125,7 @@ function waitForConfirm(signal: AbortSignal, confirm: () => Promise<boolean>): P
 /** "Gale stopped after 3 seconds." Round up so a 500 ms cap never reads "0 seconds". */
 function timeLimitText(maxMs: number): string {
   const seconds = Math.max(1, Math.round(maxMs / 1000));
-  return `Gale stopped after ${seconds} seconds.`;
+  return `Gale stopped after ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
 }
 
 export function buildSystemPrompt(limits: LoopLimits): string {
@@ -373,10 +373,15 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
         liveContext = context;
       }
       if (deps.signal.aborted) return stop('Stopped.', 'stopped');
-      // The pointer lead-in and the confirm wait cost real time. Do not run an
-      // action that starts after the run's time limit has already passed.
+      // The pointer lead-in costs real time. Do not run an action that starts
+      // after the run's time limit has already passed. The step has not been
+      // carried out, so it is dropped rather than shown as done.
+      const dropStep = () => {
+        steps.pop();
+        count -= 1;
+      };
       if (now() - startedAt >= limits.maxMs) {
-        step.state = 'done';
+        dropStep();
         return stop(timeLimitText(limits.maxMs), 'max-time');
       }
       const lateCheck = needsConfirmation(action, liveContext);
@@ -387,7 +392,8 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
       // The same window the user already allowed stays allowed; a window that
       // turned into a payment page or a dialog is a new question, even when
       // the first check saw nothing wrong.
-      if (lateCheck.required && (contextChanged || !check.required)) {
+      const lateNeeded = lateCheck.required && (contextChanged || !check.required);
+      if (lateNeeded) {
         const request: ConfirmRequest = {
           id: `confirm-${count + 1}-late-${Math.round(now())}`,
           title: 'Gale needs your OK',
@@ -399,6 +405,15 @@ export async function runLoop(deps: LoopDeps): Promise<RunUpdate> {
         if (!allowed || deps.signal.aborted) {
           return stop('Stopped. Gale did nothing there.', 'stopped');
         }
+        // The user may have taken their time. Check the deadline again before
+        // running the action the approval was for.
+        if (now() - startedAt >= limits.maxMs) {
+          dropStep();
+          return stop(timeLimitText(limits.maxMs), 'max-time');
+        }
+        // Approval came after the bar had switched to the confirm phase; put
+        // it back to acting so the panel leaves the approval buttons behind.
+        deps.emit(snapshot('acting', actionText));
       }
 
       let result = '';
